@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
 import type {
   BuildInfo,
+  EliminationVictimKind,
   LobbyBreakdown,
   MatchDetail,
+  MatchElimination,
   MatchPlayer,
   MatchSummary,
   MatchTeam,
   OwnerSummary,
   PlaylistInfo,
+  RawElimination,
   RawPlayer,
   RawReplayPayload,
 } from './types.js';
@@ -94,6 +97,99 @@ function playerName(player: RawPlayer): string {
   return player.isBot ? 'Unnamed bot' : 'Unknown player';
 }
 
+function participantKind(player: RawPlayer): EliminationVictimKind {
+  if (!player.isBot) return 'real';
+  return player.botId ? 'bot' : 'npc';
+}
+
+function normalizeIdentity(value: string | null | undefined): string | null {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * Picks the replay owner's eliminations out of the decoder's raw elimination
+ * events. Knocks (knocked=true) are skipped, as are self-eliminations, and the
+ * victim is resolved against the full raw player list so bots, NPCs and players
+ * outside the tracked roster keep their proper names and classification.
+ */
+function resolveOwnerEliminations(
+  rawEliminations: RawElimination[],
+  players: RawPlayer[],
+  owner: RawPlayer | null,
+): MatchElimination[] {
+  if (!owner) return [];
+
+  const byIdentity = new Map<string, RawPlayer>();
+  // Prefer unique identifiers over display names when resolving a victim.
+  for (const player of players) {
+    for (const key of [player.playerId, player.botId]) {
+      const normalized = normalizeIdentity(key);
+      if (normalized && !byIdentity.has(normalized)) byIdentity.set(normalized, player);
+    }
+  }
+  for (const player of players) {
+    for (const key of [player.name, player.customNameOverride]) {
+      const normalized = normalizeIdentity(key);
+      if (normalized && !byIdentity.has(normalized)) byIdentity.set(normalized, player);
+    }
+  }
+
+  const ownerKeys = new Set<string>();
+  for (const key of [owner.playerId, owner.botId, owner.name, owner.customNameOverride]) {
+    const normalized = normalizeIdentity(key);
+    if (normalized) ownerKeys.add(normalized);
+  }
+
+  const resolved: MatchElimination[] = [];
+  for (const elimination of rawEliminations) {
+    if (elimination.knocked === true) continue;
+
+    const eliminatorKey = normalizeIdentity(elimination.eliminatorId);
+    if (!eliminatorKey || !ownerKeys.has(eliminatorKey)) continue;
+
+    const victimId = elimination.eliminatedId?.trim() ?? '';
+    const victimKey = normalizeIdentity(victimId);
+    if (victimKey && victimKey === eliminatorKey) continue;
+
+    const mapped = victimKey ? (byIdentity.get(victimKey) ?? null) : null;
+    if (mapped === owner) continue;
+
+    const eliminatedType = elimination.eliminatedType?.trim().toUpperCase() ?? '';
+    const victimKind: EliminationVictimKind = mapped
+      ? participantKind(mapped)
+      : elimination.eliminatedIsBot || eliminatedType === 'BOT' || eliminatedType === 'NAMED_BOT'
+        ? 'bot'
+        : 'real';
+
+    let victimName: string;
+    if (mapped) {
+      victimName = playerName(mapped);
+    } else if (eliminatedType === 'NAMED_BOT' && victimId && victimId.toUpperCase() !== 'BOT') {
+      victimName = victimId;
+    } else if (victimKind === 'bot') {
+      victimName = 'Unnamed bot';
+    } else {
+      victimName = 'Unknown player';
+    }
+
+    const rawTime = elimination.time?.trim();
+    const elapsedMs =
+      typeof elimination.elapsedMs === 'number' && Number.isFinite(elimination.elapsedMs)
+        ? elimination.elapsedMs
+        : null;
+
+    resolved.push({
+      time: rawTime ? rawTime : null,
+      elapsedMs,
+      victimName,
+      victimKind,
+    });
+  }
+
+  return resolved;
+}
+
 function compareNullableNumberAsc(a: number | null, b: number | null): number {
   if (a === null && b === null) return 0;
   if (a === null) return 1;
@@ -174,6 +270,12 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
   for (const team of teams) {
     if (team.teamIndex !== null && team.teamIndex !== undefined) teamMap.set(team.teamIndex, team);
   }
+
+  const ownerEliminations = resolveOwnerEliminations(
+    Array.isArray(payload.eliminations) ? payload.eliminations : [],
+    players,
+    ownerRaw,
+  );
 
   const ownerTeam = ownerRaw?.teamIndex != null ? teamMap.get(ownerRaw.teamIndex) : undefined;
   const ownerPlacement = ownerRaw ? (ownerRaw.placement ?? ownerTeam?.placement ?? null) : null;
@@ -293,12 +395,19 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     stats,
     players: matchPlayers,
     teams: matchTeams,
+    eliminations: ownerEliminations,
     parserLibraryVersion: payload.parserLibraryVersion ?? 'unknown',
   };
 }
 
 export function toSummary(detail: MatchDetail): MatchSummary {
-  const { players: _players, teams: _teams, parserLibraryVersion: _version, ...summary } = detail;
+  const {
+    players: _players,
+    teams: _teams,
+    eliminations: _eliminations,
+    parserLibraryVersion: _version,
+    ...summary
+  } = detail;
   return summary;
 }
 

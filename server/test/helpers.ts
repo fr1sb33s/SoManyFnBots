@@ -1,4 +1,4 @@
-import type { RawPlayer, RawReplayPayload } from '../src/types.js';
+import type { RawElimination, RawPlayer, RawReplayPayload } from '../src/types.js';
 
 export function makePlayer(overrides: Partial<RawPlayer> = {}): RawPlayer {
   return {
@@ -25,6 +25,22 @@ export function makePlayer(overrides: Partial<RawPlayer> = {}): RawPlayer {
     deathCause: null,
     deathTime: null,
     rebootCounter: null,
+    ...overrides,
+  };
+}
+
+export function makeElimination(overrides: Partial<RawElimination> = {}): RawElimination {
+  return {
+    time: '01:30',
+    elapsedMs: 90_000,
+    gunType: 3,
+    knocked: false,
+    eliminatorId: 'OWNER',
+    eliminatorType: 'PLAYER',
+    eliminatorIsBot: false,
+    eliminatedId: 'RIVAL',
+    eliminatedType: 'PLAYER',
+    eliminatedIsBot: false,
     ...overrides,
   };
 }
@@ -58,8 +74,8 @@ export function makeRawPayload(overrides: Partial<RawReplayPayload> = {}): RawRe
   };
 
   return {
-    schemaVersion: 1,
-    parserLibraryVersion: '3.2.0',
+    schemaVersion: 2,
+    parserLibraryVersion: '3.2.1',
     replay,
     stats:
       overrides.stats !== undefined
@@ -89,5 +105,6 @@ export function makeRawPayload(overrides: Partial<RawReplayPayload> = {}): RawRe
       { teamIndex: 3, placement: 1, teamKills: 7, partyOwnerId: 10, playerIds: [10, 11], playerNames: ['Recorder', 'Teammate'] },
       { teamIndex: 4, placement: null, teamKills: 1, partyOwnerId: null, playerIds: [30], playerNames: ['Bot Alpha'] },
     ],
+    eliminations: overrides.eliminations ?? [],
   };
 }

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bot,
+  ChevronDown,
   CircleAlert,
   Clock3,
   Crosshair,
@@ -19,6 +20,7 @@ import {
   Trash2,
   TreePine,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import { LobbyDonut } from '../components/LobbyDonut';
@@ -35,9 +37,15 @@ import {
   initials,
   platformLabel,
 } from '../lib/format';
-import type { MatchDetail } from '../types';
+import type { EliminationVictimKind, MatchDetail } from '../types';
 
 type RosterTab = 'real' | 'bots';
+
+const ELIMINATION_KIND_LABEL: Record<EliminationVictimKind, string> = {
+  real: 'Real player',
+  bot: 'Bot',
+  npc: 'NPC',
+};
 
 function shareLabel(part: number, whole: number): string {
   if (whole <= 0) return '—';
@@ -58,6 +66,7 @@ export function MatchPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [tab, setTab] = useState<RosterTab>('real');
   const [rosterQuery, setRosterQuery] = useState('');
+  const [showEliminations, setShowEliminations] = useState(false);
 
   useTitle(
     match
@@ -84,6 +93,7 @@ export function MatchPage() {
     setActionError(null);
     setTab('real');
     setRosterQuery('');
+    setShowEliminations(false);
 
     api
       .getMatch(id)
@@ -180,7 +190,7 @@ export function MatchPage() {
 
   const metrics = stats
     ? [
-        { icon: <Crosshair size={17} />, label: 'Eliminations', value: formatCount(stats.eliminations) },
+        { icon: <Crosshair size={17} />, label: 'Eliminations', value: formatCount(stats.eliminations), action: true },
         { icon: <Flame size={17} />, label: 'Damage to players', value: formatCount(stats.damageToPlayers) },
         { icon: <Target size={17} />, label: 'Accuracy', value: formatAccuracy(stats.accuracy) },
         { icon: <Handshake size={17} />, label: 'Assists', value: formatCount(stats.assists) },
@@ -191,6 +201,31 @@ export function MatchPage() {
         { icon: <RouteIcon size={17} />, label: 'Distance traveled', value: formatDistance(stats.totalTraveled) },
       ]
     : [];
+
+  const eliminationData = match.eliminations;
+  const hasEliminationData = Array.isArray(eliminationData);
+  const eliminations = eliminationData ?? [];
+  const kindCounts = {
+    bot: eliminations.filter((entry) => entry.victimKind === 'bot').length,
+    real: eliminations.filter((entry) => entry.victimKind === 'real').length,
+    npc: eliminations.filter((entry) => entry.victimKind === 'npc').length,
+  };
+  const eliminationSummary = [
+    kindCounts.bot > 0 ? `${formatCount(kindCounts.bot)} ${kindCounts.bot === 1 ? 'bot' : 'bots'}` : null,
+    kindCounts.real > 0
+      ? `${formatCount(kindCounts.real)} real ${kindCounts.real === 1 ? 'player' : 'players'}`
+      : null,
+    kindCounts.npc > 0 ? `${formatCount(kindCounts.npc)} ${kindCounts.npc === 1 ? 'NPC' : 'NPCs'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const reportedEliminations = stats ? stats.eliminations : (owner?.kills ?? null);
+  const eliminationCountMismatch =
+    hasEliminationData &&
+    reportedEliminations !== null &&
+    eliminations.length > 0 &&
+    reportedEliminations !== eliminations.length;
+  const toggleEliminations = () => setShowEliminations((open) => !open);
 
   return (
     <div className="page">
@@ -335,29 +370,135 @@ export function MatchPage() {
 
           {stats ? (
             <div className="metric-grid">
-              {metrics.map((metric) => (
-                <div className="metric" key={metric.label}>
-                  <span className="metric-icon" aria-hidden="true">
-                    {metric.icon}
-                  </span>
-                  <div className="metric-text">
-                    <span className="metric-value">{metric.value}</span>
-                    <span className="metric-label" title={metric.label}>
-                      {metric.label}
+              {metrics.map((metric) => {
+                const content = (
+                  <>
+                    <span className="metric-icon" aria-hidden="true">
+                      {metric.icon}
                     </span>
+                    <div className="metric-text">
+                      <span className="metric-value">{metric.value}</span>
+                      <span className="metric-label" title={metric.label}>
+                        {metric.label}
+                      </span>
+                    </div>
+                  </>
+                );
+                return metric.action ? (
+                  <button
+                    type="button"
+                    className={`metric metric--action${showEliminations ? ' is-open' : ''}`}
+                    onClick={toggleEliminations}
+                    aria-expanded={showEliminations}
+                    aria-controls="eliminations-panel"
+                    title="Show who you eliminated"
+                    key={metric.label}
+                  >
+                    {content}
+                    <ChevronDown className="metric-chevron" size={16} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <div className="metric" key={metric.label}>
+                    {content}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="stats-empty">
               {owner?.kills != null && (
-                <div className="fallback-kills">
+                <button
+                  type="button"
+                  className={`fallback-kills fallback-kills--action${showEliminations ? ' is-open' : ''}`}
+                  onClick={toggleEliminations}
+                  aria-expanded={showEliminations}
+                  aria-controls="eliminations-panel"
+                  title="Show who you eliminated"
+                >
                   <strong>{formatCount(owner.kills)}</strong>
                   <span>eliminations reported in player state</span>
-                </div>
+                  <ChevronDown className="metric-chevron" size={16} aria-hidden="true" />
+                </button>
               )}
               <p>This replay did not include the match stats event, so damage, accuracy and travel are unavailable.</p>
+            </div>
+          )}
+
+          {showEliminations && (
+            <div className="elim-panel" id="eliminations-panel">
+              <div className="elim-head">
+                <div>
+                  <h3>Who you eliminated</h3>
+                  {hasEliminationData && eliminations.length > 0 && (
+                    <p className="elim-summary">{eliminationSummary}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="elim-close"
+                  onClick={() => setShowEliminations(false)}
+                  aria-label="Close elimination details"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              {!hasEliminationData ? (
+                <p className="elim-empty">
+                  Elimination details weren’t recorded for this match. It was imported before this feature existed —
+                  delete and re-import the replay to see who you eliminated.
+                </p>
+              ) : eliminations.length === 0 ? (
+                <p className="elim-empty">No eliminations were recorded for you in this replay.</p>
+              ) : (
+                <ul className="elim-list">
+                  {eliminations.map((elimination, index) => (
+                    <li
+                      className="elim-row"
+                      key={`${elimination.time ?? 'time'}-${elimination.elapsedMs ?? index}-${index}`}
+                    >
+                      <span className="elim-time">{elimination.time ?? '—'}</span>
+                      <span
+                        className={`avatar${
+                          elimination.victimKind === 'bot'
+                            ? ' avatar--bot'
+                            : elimination.victimKind === 'npc'
+                              ? ' avatar--npc'
+                              : ''
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {elimination.victimKind === 'real' ? (
+                          initials(elimination.victimName)
+                        ) : (
+                          <Bot size={15} />
+                        )}
+                      </span>
+                      <span className="elim-victim" title={elimination.victimName}>
+                        {elimination.victimName}
+                      </span>
+                      <span className={`role-badge role-badge--${elimination.victimKind}`}>
+                        {ELIMINATION_KIND_LABEL[elimination.victimKind]}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {eliminationCountMismatch && (
+                <p className="elim-note">
+                  The match reports {formatCount(reportedEliminations ?? 0)}{' '}
+                  {reportedEliminations === 1 ? 'elimination' : 'eliminations'}; {formatCount(eliminations.length)}{' '}
+                  {eliminations.length === 1 ? 'finish is' : 'finishes are'} listed from the replay’s elimination
+                  events.
+                </p>
+              )}
+              {hasEliminationData && eliminations.length > 0 && (
+                <p className="elim-note">
+                  Finished eliminations from the replay’s elimination events; knockdowns that were not finished are not
+                  listed.
+                </p>
+              )}
             </div>
           )}
         </section>

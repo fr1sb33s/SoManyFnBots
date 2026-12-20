@@ -53,9 +53,10 @@ internal sealed record ReplayPayload(
     ReplayDto Replay,
     StatsDto? Stats,
     PlayerDto[] Players,
-    TeamDto[] Teams)
+    TeamDto[] Teams,
+    EliminationDto[] Eliminations)
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     public static ReplayPayload FromReplay(FortniteReplay replay)
     {
@@ -102,13 +103,28 @@ internal sealed record ReplayPayload(
                 PlayerNames: (t.PlayerNames ?? new List<string?>()).ToArray()))
             .ToArray();
 
+        var eliminations = (replay.Eliminations ?? Enumerable.Empty<PlayerElimination>())
+            .Select(e => new EliminationDto(
+                Time: e.Time,
+                ElapsedMs: e.Info is null ? null : e.Info.StartTime,
+                GunType: e.GunType,
+                Knocked: e.Knocked,
+                EliminatorId: e.EliminatorInfo?.Id,
+                EliminatorType: e.EliminatorInfo?.PlayerType.ToString(),
+                EliminatorIsBot: e.EliminatorInfo?.IsBot ?? false,
+                EliminatedId: e.EliminatedInfo?.Id,
+                EliminatedType: e.EliminatedInfo?.PlayerType.ToString(),
+                EliminatedIsBot: e.EliminatedInfo?.IsBot ?? false))
+            .ToArray();
+
         return new ReplayPayload(
             SchemaVersion: CurrentSchemaVersion,
             ParserLibraryVersion: typeof(ReplayReader).Assembly.GetName().Version?.ToString() ?? "unknown",
             Replay: replayDto,
             Stats: replay.Stats is null ? null : StatsDto.FromStats(replay.Stats),
             Players: players,
-            Teams: teams);
+            Teams: teams,
+            Eliminations: eliminations);
     }
 }
 
@@ -165,6 +181,18 @@ internal sealed record StatsDto(
         MaterialsUsed: stats.MaterialsUsed,
         TotalTraveled: stats.TotalTraveled);
 }
+
+internal sealed record EliminationDto(
+    string? Time,
+    uint? ElapsedMs,
+    int GunType,
+    bool Knocked,
+    string? EliminatorId,
+    string? EliminatorType,
+    bool EliminatorIsBot,
+    string? EliminatedId,
+    string? EliminatedType,
+    bool EliminatedIsBot);
 
 internal sealed record PlayerDto(
     int? Index,

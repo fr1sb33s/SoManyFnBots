@@ -80,6 +80,22 @@ export interface RawReplayInfo {
   recorderId: number | null;
 }
 
+export interface RawElimination {
+  /** Formatted time within the replay, e.g. "01:41". */
+  time: string | null;
+  /** Event start time in milliseconds from the replay start, when available. */
+  elapsedMs: number | null;
+  gunType: number | null;
+  /** True for a knockdown event; false for the elimination itself. */
+  knocked: boolean;
+  eliminatorId: string | null;
+  eliminatorType: string | null;
+  eliminatorIsBot: boolean;
+  eliminatedId: string | null;
+  eliminatedType: string | null;
+  eliminatedIsBot: boolean;
+}
+
 export interface RawReplayPayload {
   schemaVersion: number;
   parserLibraryVersion: string;
@@ -87,6 +103,7 @@ export interface RawReplayPayload {
   stats: RawStats | null;
   players: RawPlayer[];
   teams: RawTeam[];
+  eliminations?: RawElimination[];
 }
 
 /** How a playlist name is presented in the UI. */
@@ -187,9 +204,22 @@ export interface MatchTeam {
   bots: number;
 }
 
+export type EliminationVictimKind = 'real' | 'bot' | 'npc';
+
+export interface MatchElimination {
+  /** Formatted time within the replay, e.g. "01:41". */
+  time: string | null;
+  elapsedMs: number | null;
+  victimName: string;
+  /** Uses the same real/bot/NPC classification as the lobby breakdown. */
+  victimKind: EliminationVictimKind;
+}
+
 export interface MatchDetail extends MatchSummary {
   players: MatchPlayer[];
   teams: MatchTeam[];
+  /** Players the replay owner eliminated (knocks excluded), in event order. */
+  eliminations: MatchElimination[];
   parserLibraryVersion: string;
 }
 

@@ -113,7 +113,7 @@ Drag any `.replay` file from that folder onto DropLens, or click **Import replay
 What happens on import:
 
 1. The file is stored temporarily under `<data dir>/uploads/`.
-2. The C# decoder reads it into a trimmed JSON snapshot (schema v1).
+2. The C# decoder reads it into a trimmed JSON snapshot (schema v2).
 3. The server hashes the file, analyses the snapshot and builds the match record.
 4. The temporary upload is deleted — only the decoded JSON is kept in `data/matches.json`.
 5. The UI updates immediately with a toast (or a readable error if the replay can't be decoded).
@@ -144,6 +144,15 @@ Other honest details:
 - **Team size** is derived from the playlist name (Solo/Duos/Trios/Squads). The raw `teamSize` field in the game state was unreliable on recent replays, so it isn't displayed.
 - **Timestamps** are shown as recorded in the replay (local recording time, no timezone offset).
 
+### How eliminations are listed
+
+Click the **Eliminations** tile on a match report to open a list of who the replay owner eliminated:
+
+- **Source.** DropLens uses the replay's elimination events and only lists finished eliminations (`knocked` is false). Knockdowns that were not finished and self-eliminations (storm, fall, disconnect) are excluded.
+- **Who it was.** Each victim is resolved against the full decoded player list by player ID, bot ID, display name or custom name override, then labelled with the same rules as the lobby: **real player**, **bot** (AI flag plus bot ID) or **NPC**. If a named bot is not present in player data, its event name is kept.
+- **Counts can differ by a finish.** Elimination events and the game's match-stats elimination counter occasionally disagree by one; the panel says so when the list length differs from the tile's reported eliminations.
+- **Older imports.** Matches imported before schema v2 don't contain elimination events; the panel explains that the match needs to be deleted and re-imported to show them.
+
 ### Data & privacy
 
 - The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests (fonts and icons are bundled). In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
@@ -173,7 +182,7 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 | --- | --- | --- |
 | `GET` | `/api/health` | `{ ok: true, name: "droplens", version }` |
 | `GET` | `/api/matches` | `{ matches: MatchSummary[] }`, newest played match first |
-| `GET` | `/api/matches/:id` | `{ match: MatchDetail }` — full record including `players` and `teams` |
+| `GET` | `/api/matches/:id` | `{ match: MatchDetail }` — full record including `players`, `teams` and `eliminations` |
 | `POST` | `/api/matches/import` | `multipart/form-data` with one `.replay` file in the `replay` field |
 | `DELETE` | `/api/matches/:id` | `{ ok: true }` |
 
@@ -185,7 +194,7 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 - `413` `FILE_TOO_LARGE` — over 250 MB
 - `422` `DECODE_FAILED` — the decoder could not read that replay (message is shown in the UI)
 
-`MatchSummary` contains `id`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100), `teams[]` (teams with at least one tracked player) and `parserLibraryVersion`.
+`MatchSummary` contains `id`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100), `teams[]` (teams with at least one tracked player), `eliminations[]` (the replay owner's finished eliminations: `{ time, elapsedMs, victimName, victimKind }` with `victimKind` of `real`, `bot` or `npc`) and `parserLibraryVersion`.
 
 ### Match identity
 
@@ -194,7 +203,7 @@ Each match gets a deterministic id (`m_` + 12 hex chars) derived from its finger
 ## Architecture
 
 ```
-parser/   C# .NET 10 console app — FortniteReplayReader 3.2.0
+parser/   C# .NET 10 console app — FortniteReplayReader 3.2.1
           reads a .replay, writes a trimmed JSON snapshot to stdout
    │
 server/   Express 5 + TypeScript (tsx in dev)
@@ -204,8 +213,8 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
           dashboard, match history, match report, import tray, drag & drop
 ```
 
-- **`parser/Program.cs`** uses `FortniteReplayReader` in `ParseMode.Minimal` (event chunks + player/team/game state, no movement samples) for speed, and emits schema v1: `replay`, `stats`, `players`, `teams`.
-- **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, ordering, and never-invent-data rules.
+- **`parser/Program.cs`** uses `FortniteReplayReader` in `ParseMode.Minimal` (event chunks + player/team/game state, no movement samples) for speed, and emits schema v2: `replay`, `stats`, `players`, `teams`, `eliminations`.
+- **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, owner eliminations, ordering, and never-invent-data rules.
 - **`server/src/store.ts`** keeps matches in memory and persists atomically (temp file + rename) to `data/matches.json`, serialising concurrent writes.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
 - **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, enforces a decode timeout, guards output size, and maps failures into readable messages without leaking host paths.
@@ -216,13 +225,13 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 43 Vitest tests: playlist formatting, analysis rules, dotnet lookup, decode timeout, API + store
+npm test             # 47 Vitest tests: playlist formatting, analysis rules, eliminations, dotnet lookup, decode timeout, API + store
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, persistence and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, persistence and `dotnet` executable discovery.
 
-The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters, roster tabs and search, victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
+The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters, roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
 The container was built and checked with Docker Desktop (Docker Engine 29.10.2): `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through the named volume, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 

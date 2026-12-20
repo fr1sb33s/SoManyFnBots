@@ -100,9 +100,20 @@ export interface MatchTeam {
   bots: number;
 }
 
+export type EliminationVictimKind = 'real' | 'bot' | 'npc';
+
+export interface MatchElimination {
+  time: string | null;
+  elapsedMs: number | null;
+  victimName: string;
+  victimKind: EliminationVictimKind;
+}
+
 export interface MatchDetail extends MatchSummary {
   players: MatchPlayer[];
   teams: MatchTeam[];
+  /** Missing on matches imported before eliminations were recorded. */
+  eliminations?: MatchElimination[];
   parserLibraryVersion: string;
 }
 

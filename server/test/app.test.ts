@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
 import { MatchStore } from '../src/store.js';
 import type { RawReplayPayload } from '../src/types.js';
-import { makeRawPayload } from './helpers.js';
+import { makeElimination, makeRawPayload } from './helpers.js';
 
 interface TestServer {
   baseUrl: string;
@@ -200,5 +200,22 @@ describe('DropLens API', () => {
     await store.init();
     expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
     expect(store.get(created.match.id)?.players).toHaveLength(5);
+  });
+
+  it('returns owner eliminations on the match detail but not in summaries', async () => {
+    decoder.payload = makeRawPayload({
+      eliminations: [
+        makeElimination({ time: '01:41', eliminatedId: 'RIVAL' }),
+        makeElimination({ time: '02:53', knocked: true, eliminatedId: 'bot-1' }),
+      ],
+    });
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
+    const result = (await response.json()) as { match: any };
+    expect(result.match.eliminations).toBeUndefined();
+
+    const detail = (await (await fetch(`${server.baseUrl}/api/matches/${result.match.id}`)).json()) as { match: any };
+    expect(detail.match.eliminations).toEqual([
+      { time: '01:41', elapsedMs: 90_000, victimName: 'Rival', victimKind: 'real' },
+    ]);
   });
 });

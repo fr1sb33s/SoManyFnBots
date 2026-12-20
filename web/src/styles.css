@@ -1739,6 +1739,210 @@ h2 {
   text-overflow: ellipsis;
 }
 
+.metric--action {
+  width: 100%;
+  appearance: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.metric--action .metric-text {
+  flex: 1;
+}
+
+.metric--action:hover {
+  border-color: rgba(200, 255, 62, 0.35);
+  background: rgba(200, 255, 62, 0.05);
+}
+
+.metric--action.is-open {
+  border-color: rgba(200, 255, 62, 0.45);
+  background: rgba(200, 255, 62, 0.075);
+}
+
+.metric-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  transition:
+    transform 0.18s ease,
+    color 0.16s ease;
+}
+
+.metric--action:hover .metric-chevron,
+.metric--action.is-open .metric-chevron,
+.fallback-kills--action:hover .metric-chevron,
+.fallback-kills--action.is-open .metric-chevron {
+  color: var(--accent);
+}
+
+.metric--action.is-open .metric-chevron,
+.fallback-kills--action.is-open .metric-chevron {
+  transform: rotate(180deg);
+}
+
+/* Elimination log */
+
+.elim-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid rgba(200, 255, 62, 0.18);
+  border-radius: 14px;
+  background: rgba(5, 10, 16, 0.45);
+  animation: elim-in 0.18s ease-out;
+}
+
+@keyframes elim-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.elim-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.elim-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+}
+
+.elim-summary {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.elim-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  transition:
+    color 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.elim-close:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+
+.elim-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 380px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.elim-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.elim-time {
+  flex: none;
+  min-width: 42px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.elim-victim {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.role-badge--bot {
+  border-color: rgba(255, 159, 67, 0.3);
+  background: var(--bot-soft);
+  color: var(--bot);
+}
+
+.role-badge--real {
+  border-color: rgba(76, 201, 240, 0.3);
+  background: var(--real-soft);
+  color: var(--real);
+}
+
+.role-badge--npc {
+  border-color: rgba(148, 178, 214, 0.25);
+  background: rgba(148, 178, 214, 0.08);
+  color: var(--text-soft);
+}
+
+.elim-note {
+  margin: 10px 2px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.elim-note + .elim-note {
+  margin-top: 5px;
+}
+
+.elim-empty {
+  margin: 4px 2px 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 .stats-empty {
   display: flex;
   flex-direction: column;
@@ -1778,6 +1982,29 @@ h2 {
 
 .fallback-kills span {
   font-size: 12.5px;
+}
+
+.fallback-kills--action {
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.fallback-kills--action:hover {
+  border-color: rgba(200, 255, 62, 0.35);
+  background: rgba(200, 255, 62, 0.05);
+}
+
+.fallback-kills--action.is-open {
+  border-color: rgba(200, 255, 62, 0.45);
+  background: rgba(200, 255, 62, 0.075);
 }
 
 /* Roster panel */
@@ -1939,6 +2166,12 @@ h2 {
   border-color: rgba(255, 159, 67, 0.25);
   background: rgba(255, 159, 67, 0.1);
   color: var(--bot);
+}
+
+.avatar--npc {
+  border-color: rgba(148, 178, 214, 0.3);
+  background: rgba(148, 178, 214, 0.1);
+  color: var(--muted);
 }
 
 .player-name {
@@ -2547,6 +2780,27 @@ h2 {
 
   .drag-card {
     padding: 34px 28px;
+  }
+}
+
+@media (max-width: 560px) {
+  .elim-panel {
+    padding: 12px;
+  }
+
+  .elim-row {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .elim-time {
+    min-width: 38px;
+    font-size: 11px;
+  }
+
+  .role-badge {
+    padding: 3px 6px;
+    font-size: 10px;
   }
 }
 
