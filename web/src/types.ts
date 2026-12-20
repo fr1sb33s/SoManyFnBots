@@ -21,10 +21,16 @@ export interface PlaylistInfo {
 }
 
 export interface LobbyBreakdown {
+  /** Real players plus bots, capped at 100. */
   tracked: number;
   realPlayers: number;
+  /** Only AI-controlled players that carry a bot ID. */
   bots: number;
   botShare: number;
+  /** AI-controlled NPCs / special characters without a bot ID (not counted). */
+  npcs: number;
+  /** Entries left out by the valid-team range or 100-player cap (not counted). */
+  overflow: number;
   declaredMaxPlayers: number | null;
   declaredBots: number | null;
 }

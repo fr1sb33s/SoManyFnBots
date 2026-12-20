@@ -122,11 +122,22 @@ Each decoded match takes roughly 1–2 seconds on the sample replays.
 
 ### How bots are counted
 
-A participant is counted as a **bot** when the replay marks their player state as AI-controlled (`PlayerData.IsBot` in FortniteReplayReader). Everyone else whose data appears in the replay counts as a **real player**. The headline **tracked** number is the participants found in the decoded player data.
+DropLens separates the entries found in the decoded player data into three groups:
 
-A few honest details:
+- **Real players** — entries where the replay's AI flag is false.
+- **Bots** — entries where the AI flag is true **and** the player state carries a bot ID (`BotUniqueId`).
+- **NPCs / special AI** — entries where the AI flag is true but there is no bot ID. Named guards, henchmen, bosses, companions and similar scripted characters land here; they are excluded from both real players and bots.
 
-- **Special AI characters count too.** In the public Chapter 2 Season 6 test replay, 148 participants are present in player data while the game state declares a 100-player lobby — 76 are flagged as AI. Some PvE-style characters (for example NPC guards) are flagged like bots. The match report shows a note whenever the declared lobby size and tracked participant count differ.
+The AI flag is the game's own `IsBot` value. FortniteReplayReader reads the player state's `bIsABot` net field into `PlayerData.IsBot`, and the decoder writes it to each player as `isBot`. The flag alone is not enough to identify a lobby bot, because Fortnite also sets `bIsABot` on scripted NPCs; `BotUniqueId` (emitted as `botId`) is what separates a real AI bot from an NPC. Across the verified replays every `isBot` entry without a `botId` also had a custom name override and no placement, while every `isBot` entry with a `botId` had neither.
+
+The headline **tracked** number is `realPlayers + bots`, and it never exceeds **100**:
+
+- **NPCs are excluded.** They are reported separately as `lobby.npcs` and never inflate the bot count.
+- **Overflow entries are excluded.** Lobby teams are numbered 3–102 (slots 1–2 are reserved), so entries with a higher team index are outside the lobby; they are reported in `lobby.overflow`. A final hard cap trims any remaining excess above 100 players, keeping the replay owner and real players ahead of bots.
+- The match report calls out excluded NPCs and overflow entries, and notes any difference from the lobby size declared by the game state (`declaredMaxPlayers`).
+
+Other honest details:
+
 - **We only know who the replay includes.** If a participant never appears in the decoded player/team data, DropLens cannot count them; it does not guess.
 - **Nothing is invented.** Missing values are shown as `—`. If the stats event is absent (some older replays), eliminations fall back to the replay owner's reported kills and the stats tiles say data is unavailable. When both exist, the stats event's elimination count is used for the match result, which can differ by one from the raw player-state kill counter.
 - **Playlist names are heuristic labels.** Fortnite doesn't ship a stable playlist dictionary in the replay; DropLens maps common names such as `Playlist_Habanero_NoBuild_PunchBerry_Squads` → **Zero Build · Squads** and `Playlist_DefaultDuo` → **Battle Royale · Duos**. Unknown playlists are title-cased from their own tokens rather than guessed at.
@@ -173,7 +184,7 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 - `413` `FILE_TOO_LARGE` — over 250 MB
 - `422` `DECODE_FAILED` — the decoder could not read that replay (message is shown in the UI)
 
-`MatchSummary` contains `id`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner` and `stats`. `MatchDetail` adds `players[]`, `teams[]` and `parserLibraryVersion`.
+`MatchSummary` contains `id`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100), `teams[]` (teams with at least one tracked player) and `parserLibraryVersion`.
 
 ### Match identity
 
@@ -193,7 +204,7 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ```
 
 - **`parser/Program.cs`** uses `FortniteReplayReader` in `ParseMode.Minimal` (event chunks + player/team/game state, no movement samples) for speed, and emits schema v1: `replay`, `stats`, `players`, `teams`.
-- **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, lobby breakdown, per-team counts, ordering, and never-invent-data rules.
+- **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, ordering, and never-invent-data rules.
 - **`server/src/store.ts`** keeps matches in memory and persists atomically (temp file + rename) to `data/matches.json`, serialising concurrent writes.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
 - **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, guards output size, and maps failures into readable messages without leaking host paths.
@@ -204,11 +215,11 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 36 Vitest tests: playlist formatting, analysis rules, dotnet lookup, API + store
+npm test             # 41 Vitest tests: playlist formatting, analysis rules, dotnet lookup, API + store
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, temp-file cleanup, persistence and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, temp-file cleanup, persistence and `dotnet` executable discovery.
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters, roster tabs and search, victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
@@ -216,18 +227,22 @@ The container was built and checked with Docker Desktop (Docker Engine 29.10.2):
 
 **Verified against real replays** (with FortniteReplayReader 3.2.0):
 
-| Replay | Playlist label | Real players | Bots | Tracked | Owner result |
-| --- | --- | ---: | ---: | ---: | --- |
-| `chapter5season5.replay` | Zero Build · Squads | 34 | 0 | 34 | #2, 8 eliminations |
-| `client-17.40-full.replay` | Battle Royale · Duos | 100 | 63 | 163 | #1 Victory Royale |
-| `chapter2season6_10.replay` | Battle Royale · Squads | 72 | 76 | 148 | #1 Victory Royale |
-| `collectPickup.replay` | Arena · Duos | 92 | 0 | 92 | #10, 3 eliminations |
-| `season11.11.replay` | Battle Royale · Duos | 50 | 50 | 100 | #1 Victory Royale |
+| Replay | Playlist label | Real players | Bots | Tracked | NPCs excluded | Overflow excluded | Owner result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `chapter5season5.replay` | Zero Build · Squads | 34 | 0 | 34 | 0 | 0 | #2, 8 eliminations |
+| `client-17.40-full.replay` | Battle Royale · Duos | 100 | 0 | 100 | 63 | 0 | #1 Victory Royale |
+| `chapter2season6_10.replay` | Battle Royale · Squads | 72 | 24 | 96 | 52 | 0 | #1 Victory Royale |
+| `collectPickup.replay` | Arena · Duos | 92 | 0 | 92 | 0 | 0 | #10, 3 eliminations |
+| `season11.11.replay` | Battle Royale · Duos | 50 | 50 | 100 | 0 | 0 | #1 Victory Royale |
+
+Additional recent replays (Chapter 7 / `++Fortnite+Release-44.10`, Solo, Duos and Trios) were also verified: some declare 100 max players while containing 113–120 decoded entries, including 12–15 NPCs and up to 6 overflow entries. After filtering, every lobby tracked 98–100 players and never exceeded 100.
+
+All counts satisfy `tracked = realPlayers + bots = players.length ≤ 100`, with `tracked + npcs + overflow` equal to the raw decoded player count.
 
 ## Limitations & notes
 
-- **Replay-format coverage depends on FortniteReplayReader.** It handles current and older formats well (the newest replay tested is from the Chapter 5 Season 5 / `++Fortnite+Release-32.00` era), but a future Fortnite patch can break decoding until the library updates. When that happens the UI shows the decoder's error message instead of failing silently.
-- **Bot counts reflect the game's AI flag**, including special AI-controlled characters, as explained above. Treat the numbers as "AI-flagged participants in this replay".
+- **Replay-format coverage depends on FortniteReplayReader.** It handles current and older formats well (verified from the Chapter 2 Season 6 sample through Chapter 7 / `++Fortnite+Release-44.10` captures), but a future Fortnite patch can break decoding until the library updates. When that happens the UI shows the decoder's error message instead of failing silently.
+- **Bot counts require both the AI flag and a bot ID.** Scripted NPCs and other special AI that are flagged `IsBot` but have no `BotUniqueId` are reported as NPCs and excluded. Lobby counts are capped at 100 players; overflow entries are reported separately and never counted.
 - **No kill feed, map, storm or timeline yet.** `ParseMode.Minimal` was chosen to keep imports fast; richer event data would require a different parse mode and more storage.
 - **Map data is usually absent** in replays, so DropLens only shows a map when one is actually reported.
 - **Single-user, local by design.** There is no authentication. Keep `HOST=127.0.0.1` when running from source, and in Docker keep the published port bound to `127.0.0.1` (the container's internal `0.0.0.0` is only reached through Docker's port mapping). Don't expose DropLens on an untrusted network.

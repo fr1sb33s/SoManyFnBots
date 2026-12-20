@@ -195,6 +195,11 @@ internal sealed record PlayerDto(
     {
         double? deathTime = p.DeathTimeDouble ?? p.DeathTime;
 
+        // IsBot is FortniteReplayReader's PlayerData.IsBot, which is read
+        // directly from the replay's FortPlayerState.bIsABot flag. It is true
+        // for scripted NPCs as well as real AI bots, so BotId (the player
+        // state's BotUniqueId) is emitted alongside it: only bots carry a
+        // BotUniqueId, while NPCs leave it null and use a name override.
         return new PlayerDto(
             Index: p.Id,
             PlayerId: p.PlayerId,

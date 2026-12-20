@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildMatch, formatPlaylist, parseRelease, sortSummaries, toSummary } from '../src/analyze.js';
+import {
+  MAX_LOBBY_PLAYERS,
+  buildMatch,
+  classifyParticipant,
+  formatPlaylist,
+  parseRelease,
+  sortSummaries,
+  toSummary,
+} from '../src/analyze.js';
+import type { RawPlayer } from '../src/types.js';
 import { makePlayer, makeRawPayload } from './helpers.js';
 
 const meta = { sourceFile: 'match.replay', fileHash: 'abc123', now: '2026-01-16T10:00:00.000Z' };
@@ -50,6 +59,8 @@ describe('buildMatch', () => {
       tracked: 5,
       realPlayers: 3,
       bots: 2,
+      npcs: 0,
+      overflow: 0,
       botShare: 0.4,
       declaredMaxPlayers: 40,
     });
@@ -150,6 +161,167 @@ describe('buildMatch', () => {
     expect(summary).not.toHaveProperty('players');
     expect(summary).not.toHaveProperty('teams');
     expect(summary.lobby.bots).toBe(2);
+  });
+});
+
+describe('bot, NPC and lobby-cap filtering', () => {
+  const npc = (overrides: Partial<RawPlayer> = {}): RawPlayer =>
+    makePlayer({
+      playerId: null,
+      epicId: null,
+      platform: null,
+      platformUniqueNetId: null,
+      name: 'Guard',
+      customNameOverride: 'Guard',
+      isBot: true,
+      botId: null,
+      teamIndex: 2,
+      placement: null,
+      kills: null,
+      teamKills: null,
+      ...overrides,
+    });
+
+  const bot = (overrides: Partial<RawPlayer> = {}): RawPlayer =>
+    makePlayer({
+      name: 'Bot One',
+      isBot: true,
+      botId: 'bot-1',
+      playerId: 'bot-1',
+      epicId: 'bot-1',
+      platform: null,
+      teamIndex: 4,
+      placement: null,
+      ...overrides,
+    });
+
+  it('uses IsBot plus a bot ID for bots and treats AI entries without one as NPCs', () => {
+    expect(classifyParticipant(makePlayer({ isBot: false, botId: null }))).toBe('real');
+    expect(classifyParticipant(bot({ teamIndex: 102 }))).toBe('bot');
+    expect(classifyParticipant(npc())).toBe('npc');
+    expect(classifyParticipant(npc({ teamIndex: 16 }))).toBe('npc');
+    expect(classifyParticipant(makePlayer({ isBot: false, teamIndex: 103 }))).toBe('overflow');
+  });
+
+  it('excludes NPCs from bots, real players, roster and teams', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({ index: 1, name: 'Recorder', isReplayOwner: true, teamIndex: 3, placement: 1 }),
+        makePlayer({ index: 2, name: 'Teammate', teamIndex: 3, placement: 1 }),
+        bot({ index: 3, teamIndex: 4 }),
+        npc({ index: 4, name: 'Guard', customNameOverride: 'Guard', teamIndex: 2 }),
+        npc({ index: 5, name: 'Boss', customNameOverride: 'Boss', teamIndex: 16 }),
+      ],
+      teams: [
+        { teamIndex: 2, placement: null, teamKills: null, partyOwnerId: null, playerIds: [4, 5], playerNames: ['Guard', 'Boss'] },
+        { teamIndex: 3, placement: 1, teamKills: 7, partyOwnerId: 1, playerIds: [1, 2], playerNames: ['Recorder', 'Teammate'] },
+        { teamIndex: 4, placement: null, teamKills: 1, partyOwnerId: null, playerIds: [3], playerNames: ['Bot One'] },
+        { teamIndex: 16, placement: null, teamKills: 1, partyOwnerId: 5, playerIds: [5], playerNames: ['Boss'] },
+      ],
+    });
+    const match = buildMatch(payload, meta);
+
+    expect(match.lobby).toMatchObject({
+      tracked: 3,
+      realPlayers: 2,
+      bots: 1,
+      npcs: 2,
+      overflow: 0,
+    });
+    expect(match.lobby.botShare).toBeCloseTo(1 / 3);
+    expect(match.lobby.tracked + match.lobby.npcs + match.lobby.overflow).toBe(5);
+    expect(match.players.map((p) => p.name)).toEqual(['Recorder', 'Teammate', 'Bot One']);
+    expect(match.teams.map((team) => team.teamIndex)).toEqual([3, 4]);
+    expect(match.teams.find((team) => team.teamIndex === 4)).toMatchObject({
+      realPlayers: 0,
+      bots: 1,
+      playerNames: ['Bot One'],
+    });
+  });
+
+  it('removes NPCs from a shared team while keeping its tracked player', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({ index: 1, name: 'Solo', isReplayOwner: true, teamIndex: 16, placement: 1 }),
+        npc({ index: 2, name: 'Rosie', customNameOverride: 'Rosie', teamIndex: 16 }),
+      ],
+      teams: [
+        { teamIndex: 16, placement: 1, teamKills: 1, partyOwnerId: 1, playerIds: [1, 2], playerNames: ['Solo', 'Rosie'] },
+        { teamIndex: 2, placement: null, teamKills: null, partyOwnerId: null, playerIds: [], playerNames: [] },
+      ],
+    });
+    const match = buildMatch(payload, meta);
+
+    expect(match.lobby).toMatchObject({ tracked: 1, realPlayers: 1, bots: 0, npcs: 1, overflow: 0 });
+    expect(match.players.map((p) => p.name)).toEqual(['Solo']);
+    expect(match.teams).toEqual([
+      {
+        teamIndex: 16,
+        placement: 1,
+        teamKills: 1,
+        playerNames: ['Solo'],
+        realPlayers: 1,
+        bots: 0,
+      },
+    ]);
+  });
+
+  it('excludes overflow teams above index 102 but keeps valid high-index teams', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({ index: 1, name: 'Owner', isReplayOwner: true, teamIndex: 3, placement: 1 }),
+        bot({ index: 2, name: 'TimeSplat', botId: 'bot-100', playerId: 'bot-100', teamIndex: 100, placement: 92 }),
+        makePlayer({ index: 3, name: 'Overflow One', teamIndex: 103, placement: null }),
+        makePlayer({ index: 4, name: 'Overflow Two', teamIndex: 105, placement: 7 }),
+        npc({ index: 5, name: 'Rosie', customNameOverride: 'Rosie', teamIndex: 104 }),
+      ],
+    });
+    const match = buildMatch(payload, meta);
+
+    expect(match.lobby).toMatchObject({
+      tracked: 2,
+      realPlayers: 1,
+      bots: 1,
+      npcs: 1,
+      overflow: 2,
+    });
+    expect(match.players.map((p) => p.name)).toEqual(['Owner', 'TimeSplat']);
+  });
+
+  it('never tracks more than 100 participants and reports trimmed entries as overflow', () => {
+    const humans = Array.from({ length: 70 }, (_, i) =>
+      makePlayer({
+        index: 1000 + i,
+        name: i === 0 ? 'Zzz Owner' : `Human ${String(i).padStart(2, '0')}`,
+        playerId: `human-${i}`,
+        epicId: `human-${i}`,
+        teamIndex: 3 + i,
+        placement: i === 0 ? null : i + 1,
+        kills: 10,
+        isReplayOwner: i === 0,
+      }),
+    );
+    const bots = Array.from({ length: 50 }, (_, i) =>
+      bot({
+        index: 2000 + i,
+        name: `Bot ${String(i).padStart(2, '0')}`,
+        botId: `bot-${i}`,
+        playerId: `bot-${i}`,
+        teamIndex: 3 + i,
+      }),
+    );
+
+    const exact = buildMatch(makeRawPayload({ players: [...humans, ...bots.slice(0, 30)], teams: [] }), meta);
+    expect(MAX_LOBBY_PLAYERS).toBe(100);
+    expect(exact.lobby).toMatchObject({ tracked: 100, realPlayers: 70, bots: 30, overflow: 0 });
+    expect(exact.players).toHaveLength(100);
+
+    const capped = buildMatch(makeRawPayload({ players: [...humans, ...bots], teams: [] }), meta);
+    expect(capped.lobby).toMatchObject({ tracked: 100, realPlayers: 70, bots: 30, overflow: 20 });
+    expect(capped.players).toHaveLength(100);
+    expect(capped.players[0]).toMatchObject({ name: 'Zzz Owner', isReplayOwner: true });
+    expect(capped.players.filter((p) => p.isBot)).toHaveLength(30);
+    expect(capped.lobby.tracked + capped.lobby.overflow).toBe(120);
   });
 });
 

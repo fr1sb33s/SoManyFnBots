@@ -294,20 +294,33 @@ export function MatchPage() {
               </div>
 
               {tracked > 0 && lobby.bots === 0 && (
-                <p className="legend-note">No AI players were flagged in this replay.</p>
+                <p className="legend-note">No bots were flagged in this replay.</p>
+              )}
+              {lobby.npcs > 0 && (
+                <p className="legend-note">
+                  {formatCount(lobby.npcs)} {lobby.npcs === 1 ? 'NPC was' : 'NPCs were'} excluded and not counted as
+                  bots (guards, henchmen, bosses and other special AI have no bot ID).
+                </p>
+              )}
+              {lobby.overflow > 0 && (
+                <p className="legend-note">
+                  {formatCount(lobby.overflow)} extra {lobby.overflow === 1 ? 'entry was' : 'entries were'} excluded
+                  from the counted lobby, which is capped at 100 players.
+                </p>
               )}
               {declaredGap && (
                 <p className="legend-note">
-                  The game state lists a {lobby.declaredMaxPlayers}-player lobby, while {formatCount(tracked)}{' '}
-                  participants appear in the decoded player data.
+                  The game state lists a {lobby.declaredMaxPlayers}-player lobby; {formatCount(tracked)}{' '}
+                  {tracked === 1 ? 'participant remains' : 'participants remain'} in the tracked count.
                 </p>
               )}
             </div>
           </div>
 
           <p className="panel-foot">
-            A participant is counted as a bot when the replay marks their player state as AI-controlled. Everyone else
-            counts as a real player. Some special AI characters can be flagged too.
+            A participant counts as a bot only when the replay marks their player state as AI-controlled (IsBot) and
+            gives them a bot ID. Everyone else with a player identity counts as a real player. NPCs and other special
+            AI without a bot ID are excluded, and the tracked lobby never exceeds 100 players.
           </p>
         </section>
 
@@ -441,7 +454,7 @@ export function MatchPage() {
 
           <p className="panel-foot">
             A dash means the replay did not report that value for the player. Real players are listed by placement (you
-            first); bots by eliminations.
+            first); bots by eliminations. NPCs and extra entries beyond the 100-player cap are not listed.
           </p>
         </section>
       </div>

@@ -108,6 +108,46 @@ function compareNullableNumberDesc(a: number | null, b: number | null): number {
   return b - a;
 }
 
+/** Hard ceiling for participants in one Battle Royale lobby. */
+export const MAX_LOBBY_PLAYERS = 100;
+
+/**
+ * Team indexes 1–2 are reserved (2 is the neutral NPC team) and the 100 lobby
+ * teams are numbered 3–102. Higher indexes are overflow entities captured by
+ * the replay, not slots in the lobby.
+ */
+const MAX_LOBBY_TEAM_INDEX = 102;
+
+export type ParticipantKind = 'real' | 'bot' | 'npc' | 'overflow';
+
+/**
+ * Separates lobby participants from AI-controlled characters that are not bots.
+ *
+ * The replay's bIsABot flag (FortniteReplayReader's PlayerData.IsBot, emitted as
+ * `isBot`) is true for both real AI bots and scripted NPCs such as guards,
+ * henchmen, bosses and companions. Real bots carry a BotUniqueId (PlayerData
+ * .BotId -> snapshot `botId`); NPCs have no BotUniqueId. Only AI entries with a
+ * bot ID count as bots — NPCs are excluded from both sides of the lobby.
+ */
+export function classifyParticipant(player: RawPlayer): ParticipantKind {
+  if (player.isBot && !player.botId) return 'npc';
+  if (player.teamIndex != null && player.teamIndex > MAX_LOBBY_TEAM_INDEX) return 'overflow';
+  return player.isBot ? 'bot' : 'real';
+}
+
+function compareMatchPlayers(a: MatchPlayer, b: MatchPlayer): number {
+  if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
+  if (!a.isBot) {
+    if (a.isReplayOwner !== b.isReplayOwner) return a.isReplayOwner ? -1 : 1;
+    return (
+      compareNullableNumberAsc(a.placement, b.placement) ||
+      compareNullableNumberDesc(a.kills, b.kills) ||
+      a.name.localeCompare(b.name)
+    );
+  }
+  return compareNullableNumberDesc(a.kills, b.kills) || a.name.localeCompare(b.name);
+}
+
 /**
  * Builds the stored match record from a decoder snapshot.
  * The important rule: never invent data. Missing values stay null.
@@ -125,18 +165,9 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
 
   const id = `m_${sha256Hex(fingerprint).slice(0, 12)}`;
 
-  const bots = players.filter((p) => p.isBot);
-  const realPlayers = players.filter((p) => !p.isBot);
-  const tracked = players.length;
-
-  const lobby: LobbyBreakdown = {
-    tracked,
-    realPlayers: realPlayers.length,
-    bots: bots.length,
-    botShare: tracked > 0 ? bots.length / tracked : 0,
-    declaredMaxPlayers: replay.maxPlayers ?? null,
-    declaredBots: replay.totalBots ?? null,
-  };
+  const classified = players.map((player) => ({ player, kind: classifyParticipant(player) }));
+  const npcCount = classified.filter((entry) => entry.kind === 'npc').length;
+  const teamOverflowCount = classified.filter((entry) => entry.kind === 'overflow').length;
 
   const ownerRaw = players.find((p) => p.isReplayOwner) ?? null;
   const teamMap = new Map<number, (typeof teams)[number]>();
@@ -171,55 +202,69 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     ue5Version: replay.ue5Version ?? 0,
   };
 
-  const matchPlayers: MatchPlayer[] = players.map((player, index) => ({
-    id: playerKey(player, index),
-    name: playerName(player),
-    isBot: player.isBot,
-    isReplayOwner: player.isReplayOwner,
-    platform: player.platform ?? null,
-    teamIndex: player.teamIndex ?? null,
-    placement: player.placement ?? null,
-    kills: player.kills ?? null,
-    teamKills: player.teamKills ?? null,
-    level: player.level ?? null,
-    botId: player.botId ?? null,
-    disconnected: player.disconnected === true,
-  }));
+  // NPCs and overflow entities are excluded; the remaining participants are
+  // sorted and then hard-capped so a match never reports more than 100 players.
+  const rankedPlayers: MatchPlayer[] = classified
+    .filter((entry) => entry.kind === 'real' || entry.kind === 'bot')
+    .map(({ player }, index) => ({
+      id: playerKey(player, index),
+      name: playerName(player),
+      isBot: player.isBot,
+      isReplayOwner: player.isReplayOwner,
+      platform: player.platform ?? null,
+      teamIndex: player.teamIndex ?? null,
+      placement: player.placement ?? null,
+      kills: player.kills ?? null,
+      teamKills: player.teamKills ?? null,
+      level: player.level ?? null,
+      botId: player.botId ?? null,
+      disconnected: player.disconnected === true,
+    }));
+  rankedPlayers.sort(compareMatchPlayers);
 
   // Real players: the replay owner first, then placement, then eliminations.
-  // Bots: most eliminations first, then alphabetically.
-  matchPlayers.sort((a, b) => {
-    if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
-    if (!a.isBot) {
-      if (a.isReplayOwner !== b.isReplayOwner) return a.isReplayOwner ? -1 : 1;
-      return (
-        compareNullableNumberAsc(a.placement, b.placement) ||
-        compareNullableNumberDesc(a.kills, b.kills) ||
-        a.name.localeCompare(b.name)
-      );
-    }
-    return compareNullableNumberDesc(a.kills, b.kills) || a.name.localeCompare(b.name);
-  });
+  // Bots: most eliminations first, then alphabetically. When the hard cap
+  // trims anyone, the replay owner and real players are kept ahead of bots.
+  const matchPlayers = rankedPlayers.slice(0, MAX_LOBBY_PLAYERS);
+  const capOverflowCount = rankedPlayers.length - matchPlayers.length;
 
-  const teamCounts = new Map<number, { real: number; bots: number }>();
-  for (const player of players) {
+  const realPlayers = matchPlayers.filter((p) => !p.isBot);
+  const bots = matchPlayers.filter((p) => p.isBot);
+  const tracked = matchPlayers.length;
+
+  const lobby: LobbyBreakdown = {
+    tracked,
+    realPlayers: realPlayers.length,
+    bots: bots.length,
+    botShare: tracked > 0 ? bots.length / tracked : 0,
+    npcs: npcCount,
+    overflow: teamOverflowCount + capOverflowCount,
+    declaredMaxPlayers: replay.maxPlayers ?? null,
+    declaredBots: replay.totalBots ?? null,
+  };
+
+  // Only tracked participants contribute to team counts and team rosters.
+  const teamCounts = new Map<number, { real: number; bots: number; names: string[] }>();
+  for (const player of matchPlayers) {
     if (player.teamIndex == null) continue;
-    const counts = teamCounts.get(player.teamIndex) ?? { real: 0, bots: 0 };
+    const counts = teamCounts.get(player.teamIndex) ?? { real: 0, bots: 0, names: [] };
     if (player.isBot) counts.bots += 1;
     else counts.real += 1;
+    counts.names.push(player.name);
     teamCounts.set(player.teamIndex, counts);
   }
 
   const matchTeams: MatchTeam[] = teams
+    .filter((team) => team.teamIndex != null && teamCounts.has(team.teamIndex))
     .map((team) => {
-      const counts = team.teamIndex != null ? teamCounts.get(team.teamIndex) : undefined;
+      const counts = teamCounts.get(team.teamIndex as number)!;
       return {
         teamIndex: team.teamIndex ?? null,
         placement: team.placement ?? null,
         teamKills: team.teamKills ?? null,
-        playerNames: (team.playerNames ?? []).map((name) => name ?? 'Unknown player'),
-        realPlayers: counts?.real ?? 0,
-        bots: counts?.bots ?? 0,
+        playerNames: counts.names,
+        realPlayers: counts.real,
+        bots: counts.bots,
       };
     })
     .sort(

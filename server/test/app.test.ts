@@ -85,7 +85,14 @@ describe('DropLens API', () => {
     expect(result.match).toMatchObject({
       sourceFile: 'match.replay',
       playlist: { label: 'Zero Build · Squads' },
-      lobby: { tracked: 5, realPlayers: 3, bots: 2, botShare: 0.4 },
+      lobby: {
+        tracked: 5,
+        realPlayers: 3,
+        bots: 2,
+        npcs: 0,
+        overflow: 0,
+        botShare: 0.4,
+      },
       result: { placement: 1, eliminations: 5, victory: true },
     });
     expect(result.match.players).toBeUndefined();

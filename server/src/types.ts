@@ -23,7 +23,9 @@ export interface RawPlayer {
   name: string | null;
   customNameOverride: string | null;
   streamerName: string | null;
+  /** FortPlayerState.bIsABot (true for both real AI bots and scripted NPCs). */
   isBot: boolean;
+  /** FortPlayerState.BotUniqueId; only real AI bots have one, NPCs have null. */
   botId: string | null;
   epicId: string | null;
   platformUniqueNetId: string | null;
@@ -100,12 +102,17 @@ export interface PlaylistInfo {
 
 /** The headline feature: who was actually in the lobby? */
 export interface LobbyBreakdown {
-  /** Participants found in the replay (real + bots). */
+  /** Participants counted in the lobby (real players + bots), never more than 100. */
   tracked: number;
   realPlayers: number;
+  /** AI-controlled players with a bot ID (excludes NPCs and other special AI). */
   bots: number;
   /** Fraction (0..1) of tracked participants that are bots. */
   botShare: number;
+  /** AI-controlled entries without a bot ID (guards, henchmen, bosses, companions). */
+  npcs: number;
+  /** Non-NPC entries left out by the valid team range or the 100-player cap. */
+  overflow: number;
   /** MaxPlayers declared by the game state, when present. */
   declaredMaxPlayers: number | null;
   /** TotalBots declared by the game state, when present. */

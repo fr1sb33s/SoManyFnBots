@@ -151,8 +151,9 @@ export function DashboardPage() {
                   How bots are counted
                 </h2>
                 <p>
-                  A participant counts as a bot when the replay marks their player state as AI-controlled. Everyone
-                  else counts as a real player.
+                  A participant counts as a bot only when the replay marks their player state as AI-controlled and gives
+                  them a bot ID. NPCs, guards, bosses and other special AI have no bot ID, so they are excluded from
+                  the lobby. Tracked players never exceed 100 per match.
                 </p>
               </section>
             </aside>
