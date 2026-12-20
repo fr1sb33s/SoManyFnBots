@@ -1,0 +1,26 @@
+{
+  "name": "droplens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first Fortnite replay analyzer: decode .replay files and see who was really in your lobby.",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build:parser && npm run build -w server && npm run build -w web",
+    "build:parser": "dotnet build parser/ReplayDecoder.csproj -c Release --nologo",
+    "start": "npm run start -w server",
+    "test": "npm run test -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

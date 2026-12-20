@@ -1,0 +1,275 @@
+import { createHash } from 'node:crypto';
+import type {
+  BuildInfo,
+  LobbyBreakdown,
+  MatchDetail,
+  MatchPlayer,
+  MatchSummary,
+  MatchTeam,
+  OwnerSummary,
+  PlaylistInfo,
+  RawPlayer,
+  RawReplayPayload,
+} from './types.js';
+
+export interface BuildMatchMeta {
+  sourceFile: string;
+  fileHash: string;
+  now: string;
+}
+
+export function sha256Hex(input: string | Buffer): string {
+  return createHash('sha256').update(input).digest('hex');
+}
+
+/**
+ * Turns a raw playlist name into something readable.
+ *
+ * Fortnite does not publish a stable playlist dictionary inside the replay, so
+ * this is a deliberately conservative label: recognised families get a clean
+ * name, everything else keeps its own title-cased tokens.
+ */
+export function formatPlaylist(raw: string | null | undefined): PlaylistInfo {
+  const value = (raw ?? '').trim();
+  if (!value) {
+    return { raw: null, label: 'Unknown mode', mode: 'Unknown mode', teamSize: null };
+  }
+
+  const body = value.replace(/^Playlist[_-]?/i, '');
+  const lower = body.toLowerCase();
+
+  let teamSize: string | null = null;
+  if (/trios?/.test(lower)) teamSize = 'Trios';
+  else if (/squads?/.test(lower)) teamSize = 'Squads';
+  else if (/duos?/.test(lower)) teamSize = 'Duos';
+  else if (/solo/.test(lower)) teamSize = 'Solo';
+
+  let mode: string;
+  if (/no.?build|zerobuild/.test(lower)) mode = 'Zero Build';
+  else if (/showdown|arena/.test(lower)) mode = 'Arena';
+  else if (/tournament|cup|championship/.test(lower)) mode = 'Tournament';
+  else if (/default|battle.?royale|athena/.test(lower)) mode = 'Battle Royale';
+  else {
+    // Drop generic words and team-size tokens so e.g. "Playlist_Blitz_Solo"
+    // becomes "Blitz · Solo" instead of guessing at a mode family.
+    const cleaned = body
+      .replace(/(squads?|duos?|trios?|solo)/gi, ' ')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    mode = cleaned ? titleCase(cleaned) : 'Unknown mode';
+  }
+
+  return { raw: value, label: teamSize ? `${mode} · ${teamSize}` : mode, mode, teamSize };
+}
+
+function titleCase(text: string): string {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      // Keep all-caps abbreviations such as "BR" or "LTM" as-is.
+      if (word.length <= 4 && /^[A-Z0-9]+$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+export function parseRelease(branch: string | null | undefined): string | null {
+  if (!branch) return null;
+  const match = /Release-(\d+(?:\.\d+)*)/i.exec(branch);
+  return match ? match[1] : null;
+}
+
+function playerKey(player: RawPlayer, index: number): string {
+  if (player.index !== null && player.index !== undefined) return `idx:${player.index}`;
+  if (player.playerId) return `pid:${player.playerId}`;
+  return `${player.isBot ? 'bot' : 'player'}:${index}`;
+}
+
+function playerName(player: RawPlayer): string {
+  const name = player.name?.trim();
+  if (name) return name;
+  return player.isBot ? 'Unnamed bot' : 'Unknown player';
+}
+
+function compareNullableNumberAsc(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
+function compareNullableNumberDesc(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return b - a;
+}
+
+/**
+ * Builds the stored match record from a decoder snapshot.
+ * The important rule: never invent data. Missing values stay null.
+ */
+export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): MatchDetail {
+  const replay = payload.replay;
+  const players = Array.isArray(payload.players) ? payload.players : [];
+  const teams = Array.isArray(payload.teams) ? payload.teams : [];
+
+  const fingerprint = replay.gameSessionId?.trim()
+    ? `session:${replay.gameSessionId.trim()}`
+    : replay.guid?.trim()
+      ? `guid:${replay.guid.trim()}`
+      : `sha256:${meta.fileHash}`;
+
+  const id = `m_${sha256Hex(fingerprint).slice(0, 12)}`;
+
+  const bots = players.filter((p) => p.isBot);
+  const realPlayers = players.filter((p) => !p.isBot);
+  const tracked = players.length;
+
+  const lobby: LobbyBreakdown = {
+    tracked,
+    realPlayers: realPlayers.length,
+    bots: bots.length,
+    botShare: tracked > 0 ? bots.length / tracked : 0,
+    declaredMaxPlayers: replay.maxPlayers ?? null,
+    declaredBots: replay.totalBots ?? null,
+  };
+
+  const ownerRaw = players.find((p) => p.isReplayOwner) ?? null;
+  const teamMap = new Map<number, (typeof teams)[number]>();
+  for (const team of teams) {
+    if (team.teamIndex !== null && team.teamIndex !== undefined) teamMap.set(team.teamIndex, team);
+  }
+
+  const ownerTeam = ownerRaw?.teamIndex != null ? teamMap.get(ownerRaw.teamIndex) : undefined;
+  const ownerPlacement = ownerRaw ? (ownerRaw.placement ?? ownerTeam?.placement ?? null) : null;
+
+  const owner: OwnerSummary | null = ownerRaw
+    ? {
+        name: playerName(ownerRaw),
+        teamIndex: ownerRaw.teamIndex ?? null,
+        placement: ownerPlacement,
+        kills: ownerRaw.kills ?? null,
+        teamKills: ownerRaw.teamKills ?? null,
+        platform: ownerRaw.platform ?? null,
+        level: ownerRaw.level ?? null,
+      }
+    : null;
+
+  const stats = payload.stats ?? null;
+  const eliminations = stats ? stats.eliminations : (owner?.kills ?? null);
+  const placement = owner?.placement ?? null;
+
+  const build: BuildInfo = {
+    branch: replay.branch ?? null,
+    release: parseRelease(replay.branch),
+    platform: replay.platform ?? null,
+    ue4Version: replay.ue4Version ?? 0,
+    ue5Version: replay.ue5Version ?? 0,
+  };
+
+  const matchPlayers: MatchPlayer[] = players.map((player, index) => ({
+    id: playerKey(player, index),
+    name: playerName(player),
+    isBot: player.isBot,
+    isReplayOwner: player.isReplayOwner,
+    platform: player.platform ?? null,
+    teamIndex: player.teamIndex ?? null,
+    placement: player.placement ?? null,
+    kills: player.kills ?? null,
+    teamKills: player.teamKills ?? null,
+    level: player.level ?? null,
+    botId: player.botId ?? null,
+    disconnected: player.disconnected === true,
+  }));
+
+  // Real players: the replay owner first, then placement, then eliminations.
+  // Bots: most eliminations first, then alphabetically.
+  matchPlayers.sort((a, b) => {
+    if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
+    if (!a.isBot) {
+      if (a.isReplayOwner !== b.isReplayOwner) return a.isReplayOwner ? -1 : 1;
+      return (
+        compareNullableNumberAsc(a.placement, b.placement) ||
+        compareNullableNumberDesc(a.kills, b.kills) ||
+        a.name.localeCompare(b.name)
+      );
+    }
+    return compareNullableNumberDesc(a.kills, b.kills) || a.name.localeCompare(b.name);
+  });
+
+  const teamCounts = new Map<number, { real: number; bots: number }>();
+  for (const player of players) {
+    if (player.teamIndex == null) continue;
+    const counts = teamCounts.get(player.teamIndex) ?? { real: 0, bots: 0 };
+    if (player.isBot) counts.bots += 1;
+    else counts.real += 1;
+    teamCounts.set(player.teamIndex, counts);
+  }
+
+  const matchTeams: MatchTeam[] = teams
+    .map((team) => {
+      const counts = team.teamIndex != null ? teamCounts.get(team.teamIndex) : undefined;
+      return {
+        teamIndex: team.teamIndex ?? null,
+        placement: team.placement ?? null,
+        teamKills: team.teamKills ?? null,
+        playerNames: (team.playerNames ?? []).map((name) => name ?? 'Unknown player'),
+        realPlayers: counts?.real ?? 0,
+        bots: counts?.bots ?? 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        compareNullableNumberAsc(a.placement, b.placement) || (a.teamIndex ?? 0) - (b.teamIndex ?? 0),
+    );
+
+  return {
+    id,
+    importedAt: meta.now,
+    sourceFile: meta.sourceFile,
+    fingerprint,
+    playedAt: replay.timestamp ?? replay.startedAtUtc ?? null,
+    startedAtUtc: replay.startedAtUtc ?? null,
+    durationMs: Math.max(0, replay.durationMs ?? 0),
+    playlist: formatPlaylist(replay.playlist),
+    build,
+    map: replay.map?.trim() ? replay.map.trim() : null,
+    lobby,
+    result: {
+      placement,
+      eliminations,
+      victory: placement === 1,
+    },
+    owner,
+    stats,
+    players: matchPlayers,
+    teams: matchTeams,
+    parserLibraryVersion: payload.parserLibraryVersion ?? 'unknown',
+  };
+}
+
+export function toSummary(detail: MatchDetail): MatchSummary {
+  const { players: _players, teams: _teams, parserLibraryVersion: _version, ...summary } = detail;
+  return summary;
+}
+
+/** Newest first, by when the match was played; falls back to import time. */
+export function sortSummaries<T extends MatchSummary>(matches: T[]): T[] {
+  return [...matches].sort((a, b) => {
+    const timeA = timeValue(a);
+    const timeB = timeValue(b);
+    if (timeB !== timeA) return timeB - timeA;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function timeValue(match: MatchSummary): number {
+  const played = match.playedAt ? Date.parse(match.playedAt) : Number.NaN;
+  if (Number.isFinite(played)) return played;
+  const imported = Date.parse(match.importedAt);
+  return Number.isFinite(imported) ? imported : 0;
+}

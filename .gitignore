@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+parser/bin/
+parser/obj/
+*.tsbuildinfo
+
+# Local data (decoded matches and replay uploads stay on your machine)
+data/
+fixtures/
+*.replay
+
+# Logs / editor noise
+*.log
+.DS_Store
+.vscode/
+.idea/

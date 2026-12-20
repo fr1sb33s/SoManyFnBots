@@ -1,0 +1,65 @@
+import type { ImportResult, MatchDetail, MatchSummary } from '../types';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  if (response.ok) return (await response.json()) as T;
+
+  let message = `Request failed (${response.status}).`;
+  let code: string | undefined;
+  try {
+    const body = (await response.json()) as { error?: { message?: string; code?: string } };
+    if (body.error?.message) message = body.error.message;
+    code = body.error?.code;
+  } catch {
+    // Non-JSON error body; keep the generic message.
+  }
+  throw new ApiError(message, response.status, code);
+}
+
+async function request<T>(input: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(input, init);
+  } catch {
+    throw new ApiError('Could not reach the local DropLens server. Is it still running?', 0, 'NETWORK');
+  }
+  return readResponse<T>(response);
+}
+
+export function friendlyError(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return 'Something went wrong.';
+}
+
+export const api = {
+  async listMatches(): Promise<MatchSummary[]> {
+    const data = await request<{ matches: MatchSummary[] }>('/api/matches');
+    return data.matches;
+  },
+
+  async getMatch(id: string): Promise<MatchDetail> {
+    const data = await request<{ match: MatchDetail }>(`/api/matches/${encodeURIComponent(id)}`);
+    return data.match;
+  },
+
+  async deleteMatch(id: string): Promise<void> {
+    await request<{ ok: true }>(`/api/matches/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async importReplay(file: File): Promise<ImportResult> {
+    const form = new FormData();
+    form.append('replay', file, file.name);
+    return request<ImportResult>('/api/matches/import', { method: 'POST', body: form });
+  },
+};

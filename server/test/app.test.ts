@@ -1,0 +1,197 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type { Server } from 'node:http';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
+import { MatchStore } from '../src/store.js';
+import type { RawReplayPayload } from '../src/types.js';
+import { makeRawPayload } from './helpers.js';
+
+interface TestServer {
+  baseUrl: string;
+  dataDir: string;
+  close: () => Promise<void>;
+}
+
+class FakeDecoder implements ReplayDecoder {
+  calls = 0;
+  payload: RawReplayPayload | Error = makeRawPayload();
+
+  async decode(): Promise<RawReplayPayload> {
+    this.calls += 1;
+    if (this.payload instanceof Error) throw this.payload;
+    return this.payload;
+  }
+}
+
+async function startServer(decoder: FakeDecoder): Promise<TestServer> {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'droplens-test-'));
+  const store = new MatchStore(path.join(dataDir, 'matches.json'));
+  await store.init();
+  const app = createApp({ store, decoder, dataDir });
+  const server: Server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    dataDir,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+function replayForm(filename = 'match.replay', bytes = Buffer.from('not a real replay')): FormData {
+  const form = new FormData();
+  form.append('replay', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+  return form;
+}
+
+describe('DropLens API', () => {
+  let decoder: FakeDecoder;
+  let server: TestServer;
+
+  beforeEach(async () => {
+    decoder = new FakeDecoder();
+    server = await startServer(decoder);
+  });
+
+  afterEach(async () => {
+    await server.close();
+  });
+
+  it('starts empty and reports health', async () => {
+    const health = await fetch(`${server.baseUrl}/api/health`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ ok: true, name: 'droplens' });
+
+    const list = await fetch(`${server.baseUrl}/api/matches`);
+    expect(await list.json()).toEqual({ matches: [] });
+  });
+
+  it('imports a replay and returns the lobby breakdown', async () => {
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm(),
+    });
+    expect(response.status).toBe(201);
+    const result = (await response.json()) as { match: any; duplicate: boolean };
+    expect(result.duplicate).toBe(false);
+    expect(result.match).toMatchObject({
+      sourceFile: 'match.replay',
+      playlist: { label: 'Zero Build · Squads' },
+      lobby: { tracked: 5, realPlayers: 3, bots: 2, botShare: 0.4 },
+      result: { placement: 1, eliminations: 5, victory: true },
+    });
+    expect(result.match.players).toBeUndefined();
+
+    const list = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(list.matches).toHaveLength(1);
+    expect(list.matches[0].id).toBe(result.match.id);
+
+    const detailRes = await fetch(`${server.baseUrl}/api/matches/${result.match.id}`);
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as { match: any };
+    expect(detail.match.players).toHaveLength(5);
+    expect(detail.match.players.filter((p: any) => p.isBot)).toHaveLength(2);
+    expect(detail.match.teams).toHaveLength(2);
+  });
+
+  it('treats re-importing the same match as a duplicate', async () => {
+    const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { match: { id: string } };
+
+    const second = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm('renamed.replay', Buffer.from('different bytes, same session')),
+    });
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { match: { id: string }; duplicate: boolean };
+    expect(secondBody.duplicate).toBe(true);
+    expect(secondBody.match.id).toBe(firstBody.match.id);
+
+    const list = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(list.matches).toHaveLength(1);
+    expect(decoder.calls).toBe(2);
+  });
+
+  it('rejects non-replay files before decoding', async () => {
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm('notes.txt', Buffer.from('hello')),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'INVALID_FILE_TYPE' } });
+    expect(decoder.calls).toBe(0);
+  });
+
+  it('requires a file in the replay field', async () => {
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: new FormData() });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'NO_FILE' } });
+  });
+
+  it('rejects empty files', async () => {
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm('empty.replay', Buffer.alloc(0)),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'EMPTY_FILE' } });
+    expect(decoder.calls).toBe(0);
+  });
+
+  it('surfaces decoder failures as readable errors and cleans up temp files', async () => {
+    decoder.payload = new ReplayDecodeError('This replay could not be decoded: unsupported replay version.');
+    const response = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: { code: 'DECODE_FAILED', message: 'This replay could not be decoded: unsupported replay version.' },
+    });
+
+    const uploads = await readdir(path.join(server.dataDir, 'uploads'));
+    expect(uploads).toEqual([]);
+
+    const list = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(list.matches).toEqual([]);
+  });
+
+  it('deletes a match and returns 404 afterwards', async () => {
+    const created = (await (
+      await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() })
+    ).json()) as { match: { id: string } };
+
+    const deleted = await fetch(`${server.baseUrl}/api/matches/${created.match.id}`, { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+
+    const missing = await fetch(`${server.baseUrl}/api/matches/${created.match.id}`);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: 'MATCH_NOT_FOUND' } });
+
+    const deleteAgain = await fetch(`${server.baseUrl}/api/matches/${created.match.id}`, { method: 'DELETE' });
+    expect(deleteAgain.status).toBe(404);
+  });
+
+  it('returns JSON for unknown API routes', async () => {
+    const response = await fetch(`${server.baseUrl}/api/nope`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('reloads persisted matches from disk', async () => {
+    const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
+    const created = (await first.json()) as { match: { id: string } };
+
+    const store = new MatchStore(path.join(server.dataDir, 'matches.json'));
+    await store.init();
+    expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
+    expect(store.get(created.match.id)?.players).toHaveLength(5);
+  });
+});

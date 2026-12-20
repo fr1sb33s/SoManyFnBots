@@ -1,0 +1,192 @@
+/**
+ * Snapshot emitted by the C# decoder (`parser/Program.cs`).
+ * This is the raw contract between the decoder and the analysis layer.
+ */
+export interface RawStats {
+  eliminations: number;
+  accuracy: number;
+  assists: number;
+  weaponDamage: number;
+  otherDamage: number;
+  damageToPlayers: number;
+  revives: number;
+  damageTaken: number;
+  damageToStructures: number;
+  materialsGathered: number;
+  materialsUsed: number;
+  totalTraveled: number;
+}
+
+export interface RawPlayer {
+  index: number | null;
+  playerId: string | null;
+  name: string | null;
+  customNameOverride: string | null;
+  streamerName: string | null;
+  isBot: boolean;
+  botId: string | null;
+  epicId: string | null;
+  platformUniqueNetId: string | null;
+  platform: string | null;
+  teamIndex: number | null;
+  placement: number | null;
+  kills: number | null;
+  teamKills: number | null;
+  level: number | null;
+  isReplayOwner: boolean;
+  isPartyLeader: boolean;
+  isUsingAnonymousMode: boolean | null;
+  isUsingStreamerMode: boolean | null;
+  disconnected: boolean | null;
+  deathCause: number | null;
+  deathTime: number | null;
+  rebootCounter: number | null;
+}
+
+export interface RawTeam {
+  teamIndex: number | null;
+  placement: number | null;
+  teamKills: number | null;
+  partyOwnerId: number | null;
+  playerIds: (number | null)[];
+  playerNames: (string | null)[];
+}
+
+export interface RawReplayInfo {
+  friendlyName: string | null;
+  timestamp: string | null;
+  durationMs: number;
+  isEncrypted: boolean;
+  isCompressed: boolean;
+  isLive: boolean;
+  guid: string | null;
+  branch: string | null;
+  platform: string | null;
+  ue4Version: number;
+  ue5Version: number;
+  engineNetworkVersion: number;
+  gameSessionId: string | null;
+  startedAtUtc: string | null;
+  matchEndTime: number | null;
+  playlist: string | null;
+  map: string | null;
+  maxPlayers: number | null;
+  teamSize: number | null;
+  totalTeams: number | null;
+  totalBots: number | null;
+  winningTeam: number | null;
+  recorderId: number | null;
+}
+
+export interface RawReplayPayload {
+  schemaVersion: number;
+  parserLibraryVersion: string;
+  replay: RawReplayInfo;
+  stats: RawStats | null;
+  players: RawPlayer[];
+  teams: RawTeam[];
+}
+
+/** How a playlist name is presented in the UI. */
+export interface PlaylistInfo {
+  raw: string | null;
+  /** e.g. "Zero Build · Squads" */
+  label: string;
+  /** e.g. "Zero Build" */
+  mode: string;
+  /** e.g. "Squads" or null when the playlist has no team size. */
+  teamSize: string | null;
+}
+
+/** The headline feature: who was actually in the lobby? */
+export interface LobbyBreakdown {
+  /** Participants found in the replay (real + bots). */
+  tracked: number;
+  realPlayers: number;
+  bots: number;
+  /** Fraction (0..1) of tracked participants that are bots. */
+  botShare: number;
+  /** MaxPlayers declared by the game state, when present. */
+  declaredMaxPlayers: number | null;
+  /** TotalBots declared by the game state, when present. */
+  declaredBots: number | null;
+}
+
+export interface OwnerSummary {
+  name: string;
+  teamIndex: number | null;
+  placement: number | null;
+  kills: number | null;
+  teamKills: number | null;
+  platform: string | null;
+  level: number | null;
+}
+
+export interface MatchResult {
+  placement: number | null;
+  eliminations: number | null;
+  victory: boolean;
+}
+
+export interface BuildInfo {
+  branch: string | null;
+  /** Short release parsed from the branch, e.g. "32.00". */
+  release: string | null;
+  platform: string | null;
+  ue4Version: number;
+  ue5Version: number;
+}
+
+export interface MatchSummary {
+  id: string;
+  importedAt: string;
+  sourceFile: string;
+  fingerprint: string;
+  /** Timestamp reported by the replay (local recording time, no offset). */
+  playedAt: string | null;
+  startedAtUtc: string | null;
+  durationMs: number;
+  playlist: PlaylistInfo;
+  build: BuildInfo;
+  map: string | null;
+  lobby: LobbyBreakdown;
+  result: MatchResult;
+  owner: OwnerSummary | null;
+  stats: RawStats | null;
+}
+
+export interface MatchPlayer {
+  /** Stable only within one match. */
+  id: string;
+  name: string;
+  isBot: boolean;
+  isReplayOwner: boolean;
+  platform: string | null;
+  teamIndex: number | null;
+  placement: number | null;
+  kills: number | null;
+  teamKills: number | null;
+  level: number | null;
+  botId: string | null;
+  disconnected: boolean;
+}
+
+export interface MatchTeam {
+  teamIndex: number | null;
+  placement: number | null;
+  teamKills: number | null;
+  playerNames: string[];
+  realPlayers: number;
+  bots: number;
+}
+
+export interface MatchDetail extends MatchSummary {
+  players: MatchPlayer[];
+  teams: MatchTeam[];
+  parserLibraryVersion: string;
+}
+
+export interface ImportResult {
+  match: MatchSummary;
+  duplicate: boolean;
+}

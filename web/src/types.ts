@@ -1,0 +1,106 @@
+export interface RawStats {
+  eliminations: number;
+  accuracy: number;
+  assists: number;
+  weaponDamage: number;
+  otherDamage: number;
+  damageToPlayers: number;
+  revives: number;
+  damageTaken: number;
+  damageToStructures: number;
+  materialsGathered: number;
+  materialsUsed: number;
+  totalTraveled: number;
+}
+
+export interface PlaylistInfo {
+  raw: string | null;
+  label: string;
+  mode: string;
+  teamSize: string | null;
+}
+
+export interface LobbyBreakdown {
+  tracked: number;
+  realPlayers: number;
+  bots: number;
+  botShare: number;
+  declaredMaxPlayers: number | null;
+  declaredBots: number | null;
+}
+
+export interface OwnerSummary {
+  name: string;
+  teamIndex: number | null;
+  placement: number | null;
+  kills: number | null;
+  teamKills: number | null;
+  platform: string | null;
+  level: number | null;
+}
+
+export interface MatchResult {
+  placement: number | null;
+  eliminations: number | null;
+  victory: boolean;
+}
+
+export interface BuildInfo {
+  branch: string | null;
+  release: string | null;
+  platform: string | null;
+  ue4Version: number;
+  ue5Version: number;
+}
+
+export interface MatchSummary {
+  id: string;
+  importedAt: string;
+  sourceFile: string;
+  fingerprint: string;
+  playedAt: string | null;
+  startedAtUtc: string | null;
+  durationMs: number;
+  playlist: PlaylistInfo;
+  build: BuildInfo;
+  map: string | null;
+  lobby: LobbyBreakdown;
+  result: MatchResult;
+  owner: OwnerSummary | null;
+  stats: RawStats | null;
+}
+
+export interface MatchPlayer {
+  id: string;
+  name: string;
+  isBot: boolean;
+  isReplayOwner: boolean;
+  platform: string | null;
+  teamIndex: number | null;
+  placement: number | null;
+  kills: number | null;
+  teamKills: number | null;
+  level: number | null;
+  botId: string | null;
+  disconnected: boolean;
+}
+
+export interface MatchTeam {
+  teamIndex: number | null;
+  placement: number | null;
+  teamKills: number | null;
+  playerNames: string[];
+  realPlayers: number;
+  bots: number;
+}
+
+export interface MatchDetail extends MatchSummary {
+  players: MatchPlayer[];
+  teams: MatchTeam[];
+  parserLibraryVersion: string;
+}
+
+export interface ImportResult {
+  match: MatchSummary;
+  duplicate: boolean;
+}

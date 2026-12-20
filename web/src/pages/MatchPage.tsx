@@ -1,0 +1,450 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Bot,
+  CircleAlert,
+  Clock3,
+  Crosshair,
+  FileText,
+  Flame,
+  Hammer,
+  Handshake,
+  Monitor,
+  RefreshCw,
+  Route as RouteIcon,
+  Search,
+  ShieldAlert,
+  Target,
+  Trash2,
+  TreePine,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import { LobbyDonut } from '../components/LobbyDonut';
+import { PageSkeleton } from '../components/States';
+import { ApiError, api, friendlyError } from '../lib/api';
+import { useMatches } from '../lib/MatchesContext';
+import { useTitle } from '../lib/useTitle';
+import {
+  formatAccuracy,
+  formatCount,
+  formatDistance,
+  formatDuration,
+  formatFullDate,
+  initials,
+  platformLabel,
+} from '../lib/format';
+import type { MatchDetail } from '../types';
+
+type RosterTab = 'real' | 'bots';
+
+function shareLabel(part: number, whole: number): string {
+  if (whole <= 0) return '—';
+  const pct = (part / whole) * 100;
+  return `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
+export function MatchPage() {
+  const { id } = useParams<{ id: string }>();
+  const { removeMatch } = useMatches();
+  const navigate = useNavigate();
+
+  const [match, setMatch] = useState<MatchDetail | null>(null);
+  const [error, setError] = useState<{ message: string; status: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [tab, setTab] = useState<RosterTab>('real');
+  const [rosterQuery, setRosterQuery] = useState('');
+
+  useTitle(
+    match
+      ? `${
+          match.result.victory
+            ? 'Victory Royale'
+            : match.result.placement !== null
+              ? `#${match.result.placement} finish`
+              : match.playlist.label
+        } · DropLens`
+      : 'Match report · DropLens',
+  );
+
+  useEffect(() => {
+    if (!id) {
+      setError({ message: 'No match was specified.', status: 400 });
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setActionError(null);
+    setTab('real');
+    setRosterQuery('');
+
+    api
+      .getMatch(id)
+      .then((data) => {
+        if (cancelled) return;
+        setMatch(data);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setMatch(null);
+        setError({
+          message: friendlyError(err),
+          status: err instanceof ApiError ? err.status : 0,
+        });
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, reloadKey]);
+
+  const handleDelete = async () => {
+    if (!match) return;
+    const confirmed = window.confirm(
+      'Delete this match from your DropLens library? The original .replay file is not touched.',
+    );
+    if (!confirmed) return;
+
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await removeMatch(match.id);
+      navigate('/matches');
+    } catch (err) {
+      setActionError(friendlyError(err));
+      setDeleting(false);
+    }
+  };
+
+  if (loading) return <PageSkeleton variant="detail" />;
+
+  if (error || !match) {
+    const notFound = error?.status === 404;
+    return (
+      <div className="page">
+        <Link to="/matches" className="back-link">
+          <ArrowLeft size={15} aria-hidden="true" />
+          All matches
+        </Link>
+        <div className="state-card" role="alert">
+          <div className="state-icon" aria-hidden="true">
+            <CircleAlert size={24} />
+          </div>
+          <h2>{notFound ? 'Match not found' : 'Could not load this match'}</h2>
+          <p>
+            {notFound
+              ? 'It may have been deleted from your library.'
+              : (error?.message ?? 'Unknown error. Check that the local server is running.')}
+          </p>
+          <div className="state-actions">
+            {!notFound && (
+              <button type="button" className="btn" onClick={() => setReloadKey((key) => key + 1)}>
+                <RefreshCw size={15} aria-hidden="true" />
+                Try again
+              </button>
+            )}
+            <Link to="/matches" className="btn">
+              Back to matches
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const { lobby, owner, stats, result, playlist, build } = match;
+  const tracked = lobby.tracked;
+  const platform = platformLabel(owner?.platform ?? build.platform);
+  const declaredGap = lobby.declaredMaxPlayers !== null && lobby.declaredMaxPlayers !== tracked;
+
+  const realPlayers = match.players.filter((player) => !player.isBot);
+  const botPlayers = match.players.filter((player) => player.isBot);
+  const activePlayers = tab === 'real' ? realPlayers : botPlayers;
+  const normalizedQuery = rosterQuery.trim().toLowerCase();
+  const visiblePlayers = normalizedQuery
+    ? activePlayers.filter(
+        (player) =>
+          player.name.toLowerCase().includes(normalizedQuery) ||
+          (platformLabel(player.platform) ?? '').toLowerCase().includes(normalizedQuery),
+      )
+    : activePlayers;
+
+  const metrics = stats
+    ? [
+        { icon: <Crosshair size={17} />, label: 'Eliminations', value: formatCount(stats.eliminations) },
+        { icon: <Flame size={17} />, label: 'Damage to players', value: formatCount(stats.damageToPlayers) },
+        { icon: <Target size={17} />, label: 'Accuracy', value: formatAccuracy(stats.accuracy) },
+        { icon: <Handshake size={17} />, label: 'Assists', value: formatCount(stats.assists) },
+        { icon: <ShieldAlert size={17} />, label: 'Damage taken', value: formatCount(stats.damageTaken) },
+        { icon: <Hammer size={17} />, label: 'Damage to structures', value: formatCount(stats.damageToStructures) },
+        { icon: <TreePine size={17} />, label: 'Materials gathered', value: formatCount(stats.materialsGathered) },
+        { icon: <Wrench size={17} />, label: 'Materials used', value: formatCount(stats.materialsUsed) },
+        { icon: <RouteIcon size={17} />, label: 'Distance traveled', value: formatDistance(stats.totalTraveled) },
+      ]
+    : [];
+
+  return (
+    <div className="page">
+      <div className="detail-nav">
+        <Link to="/matches" className="back-link">
+          <ArrowLeft size={15} aria-hidden="true" />
+          All matches
+        </Link>
+        <button type="button" className="btn btn-ghost-danger" onClick={handleDelete} disabled={deleting}>
+          <Trash2 size={15} aria-hidden="true" />
+          {deleting ? 'Deleting…' : 'Delete match'}
+        </button>
+      </div>
+
+      {actionError && (
+        <div className="inline-error" role="alert">
+          {actionError}
+        </div>
+      )}
+
+      <header className={`detail-hero${result.victory ? ' detail-hero--win' : ''}`}>
+        <div className="detail-hero-main">
+          <p className="eyebrow">{formatFullDate(match.playedAt)}</p>
+          <h1>
+            {result.victory
+              ? 'Victory Royale'
+              : result.placement !== null
+                ? `#${result.placement} finish`
+                : playlist.label}
+          </h1>
+          <p className="page-sub">
+            {playlist.label}
+            {owner ? ` · ${owner.name}` : ''}
+            {match.map ? ` · ${match.map}` : ''}
+          </p>
+          <div className="hero-meta">
+            <span className="meta-pill">
+              <Clock3 size={13} aria-hidden="true" />
+              {formatDuration(match.durationMs)}
+            </span>
+            {platform && (
+              <span className="meta-pill">
+                <Monitor size={13} aria-hidden="true" />
+                {platform}
+              </span>
+            )}
+            {(build.release || build.branch) && (
+              <span className="meta-pill">
+                <Zap size={13} aria-hidden="true" />
+                {build.release ? `Build ${build.release}` : build.branch}
+              </span>
+            )}
+            <span className="meta-pill" title={match.sourceFile}>
+              <FileText size={13} aria-hidden="true" />
+              {match.sourceFile}
+            </span>
+          </div>
+        </div>
+
+        <div className="hero-side">
+          <div className={`hero-result${result.victory ? ' hero-result--win' : ''}`}>
+            <strong>{result.placement !== null ? `#${result.placement}` : '—'}</strong>
+            <span>{result.victory ? 'Victory' : 'Placement'}</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="detail-grid">
+        <section className="panel lobby-panel" aria-labelledby="lobby-heading">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow">Lobby composition</p>
+              <h2 id="lobby-heading">Bots vs real players</h2>
+            </div>
+            <span className="badge badge-neutral">{formatCount(tracked)} tracked</span>
+          </div>
+
+          <div className="lobby-visual">
+            <LobbyDonut real={lobby.realPlayers} bots={lobby.bots} />
+            <div className="lobby-legend">
+              <div className="legend-row legend-row--real">
+                <span className="legend-dot legend-dot--real" aria-hidden="true" />
+                <div className="legend-text">
+                  <span className="legend-name">Real players</span>
+                  <span className="legend-sub">
+                    {tracked > 0 ? `${shareLabel(lobby.realPlayers, tracked)} of tracked players` : 'No players tracked'}
+                  </span>
+                </div>
+                <strong className="legend-value">{formatCount(lobby.realPlayers)}</strong>
+              </div>
+
+              <div className="legend-row legend-row--bot">
+                <span className="legend-dot legend-dot--bot" aria-hidden="true" />
+                <div className="legend-text">
+                  <span className="legend-name">Bots</span>
+                  <span className="legend-sub">
+                    {tracked > 0 ? `${shareLabel(lobby.bots, tracked)} of tracked players` : 'No players tracked'}
+                  </span>
+                </div>
+                <strong className="legend-value">{formatCount(lobby.bots)}</strong>
+              </div>
+
+              {tracked > 0 && lobby.bots === 0 && (
+                <p className="legend-note">No AI players were flagged in this replay.</p>
+              )}
+              {declaredGap && (
+                <p className="legend-note">
+                  The game state lists a {lobby.declaredMaxPlayers}-player lobby, while {formatCount(tracked)}{' '}
+                  participants appear in the decoded player data.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <p className="panel-foot">
+            A participant is counted as a bot when the replay marks their player state as AI-controlled. Everyone else
+            counts as a real player. Some special AI characters can be flagged too.
+          </p>
+        </section>
+
+        <section className="panel stats-panel" aria-labelledby="stats-heading">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow">Your match</p>
+              <h2 id="stats-heading">{owner ? owner.name : 'Performance'}</h2>
+            </div>
+            {owner && <span className="badge badge-accent">Replay owner</span>}
+          </div>
+
+          {stats ? (
+            <div className="metric-grid">
+              {metrics.map((metric) => (
+                <div className="metric" key={metric.label}>
+                  <span className="metric-icon" aria-hidden="true">
+                    {metric.icon}
+                  </span>
+                  <div className="metric-text">
+                    <span className="metric-value">{metric.value}</span>
+                    <span className="metric-label" title={metric.label}>
+                      {metric.label}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="stats-empty">
+              {owner?.kills != null && (
+                <div className="fallback-kills">
+                  <strong>{formatCount(owner.kills)}</strong>
+                  <span>eliminations reported in player state</span>
+                </div>
+              )}
+              <p>This replay did not include the match stats event, so damage, accuracy and travel are unavailable.</p>
+            </div>
+          )}
+        </section>
+
+        <section className="panel roster-panel" aria-labelledby="roster-heading">
+          <div className="panel-head roster-head">
+            <div>
+              <p className="eyebrow">Who was in the lobby</p>
+              <h2 id="roster-heading">Player roster</h2>
+            </div>
+
+            <div className="roster-controls">
+              <div className="segmented" role="group" aria-label="Choose roster group">
+                <button
+                  type="button"
+                  className={`seg-real${tab === 'real' ? ' is-active' : ''}`}
+                  aria-pressed={tab === 'real'}
+                  onClick={() => setTab('real')}
+                >
+                  Real players <span className="seg-count">{realPlayers.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`seg-bot${tab === 'bots' ? ' is-active' : ''}`}
+                  aria-pressed={tab === 'bots'}
+                  onClick={() => setTab('bots')}
+                >
+                  Bots <span className="seg-count">{botPlayers.length}</span>
+                </button>
+              </div>
+
+              <div className="search-box roster-search">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={rosterQuery}
+                  onChange={(event) => setRosterQuery(event.target.value)}
+                  placeholder={tab === 'real' ? 'Search real players…' : 'Search bots…'}
+                  aria-label="Search roster"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="roster-scroll">
+            {visiblePlayers.length === 0 ? (
+              <div className="roster-empty">
+                {activePlayers.length === 0
+                  ? tab === 'real'
+                    ? 'No real players were found in this replay.'
+                    : 'No bots were flagged in this lobby.'
+                  : 'No players match your search.'}
+              </div>
+            ) : (
+              <table className="roster-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Player</th>
+                    <th scope="col">Team</th>
+                    <th scope="col">Placement</th>
+                    <th scope="col" className="num">
+                      Eliminations
+                    </th>
+                    <th scope="col">Platform</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visiblePlayers.map((player) => {
+                    const playerPlatform = platformLabel(player.platform);
+                    return (
+                      <tr key={player.id} className={player.isReplayOwner ? 'is-owner' : undefined}>
+                        <td>
+                          <div className="player-cell">
+                            <span className={`avatar${player.isBot ? ' avatar--bot' : ''}`} aria-hidden="true">
+                              {player.isBot ? <Bot size={15} /> : initials(player.name)}
+                            </span>
+                            <span className="player-name" title={player.name}>
+                              {player.name}
+                            </span>
+                            {player.isReplayOwner && <span className="badge badge-accent badge-xs">You</span>}
+                          </div>
+                        </td>
+                        <td>{player.teamIndex !== null ? `Team ${player.teamIndex}` : '—'}</td>
+                        <td>{player.placement !== null ? `#${player.placement}` : '—'}</td>
+                        <td className="num">{player.kills !== null ? formatCount(player.kills) : '—'}</td>
+                        <td>{playerPlatform ? <span className="platform-chip">{playerPlatform}</span> : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <p className="panel-foot">
+            A dash means the replay did not report that value for the player. Real players are listed by placement (you
+            first); bots by eliminations.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
