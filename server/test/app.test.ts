@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
 import { MatchStore } from '../src/store.js';
 import type { RawReplayPayload } from '../src/types.js';
-import { makeElimination, makeRawPayload } from './helpers.js';
+import { makeElimination, makePlayer, makeRawPayload } from './helpers.js';
 
 interface TestServer {
   baseUrl: string;
@@ -200,6 +200,44 @@ describe('DropLens API', () => {
     await store.init();
     expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
     expect(store.get(created.match.id)?.players).toHaveLength(5);
+  });
+
+  it('serves frequent real-player opponents aggregated by player ID', async () => {
+    const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm('first.replay') });
+    expect(first.status).toBe(201);
+
+    const base = makeRawPayload();
+    decoder.payload = makeRawPayload({
+      replay: { ...base.replay, gameSessionId: 'session-2', timestamp: '2026-02-01T10:00:00.000' },
+      players: [
+        makePlayer({ index: 10, playerId: 'OWNER', epicId: 'OWNER', name: 'Recorder', isReplayOwner: true, teamIndex: 3, placement: 1, kills: 5, teamKills: 7 }),
+        makePlayer({ index: 11, playerId: 'MATE', epicId: 'MATE', name: 'Teammate', teamIndex: 3, placement: 1, kills: 2 }),
+        makePlayer({ index: 20, playerId: 'RIVAL', epicId: 'RIVAL', name: 'Rival Renamed', teamIndex: 7, placement: 2, kills: 1 }),
+        makePlayer({ index: 30, playerId: 'bot-1', epicId: null, name: 'Bot Alpha', isBot: true, botId: 'bot-1', teamIndex: 4, placement: null, kills: 1 }),
+      ],
+    });
+    const second = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm('second.replay') });
+    const secondBody = (await second.json()) as { match: { id: string } };
+    expect(second.status).toBe(201);
+
+    const reportRes = await fetch(`${server.baseUrl}/api/opponents`);
+    expect(reportRes.status).toBe(200);
+    const report = (await reportRes.json()) as {
+      opponents: Array<{ playerId: string; name: string; matches: number; lastMatchId: string }>;
+      analyzedMatches: number;
+      legacyMatches: number;
+    };
+    expect(report.analyzedMatches).toBe(2);
+    expect(report.legacyMatches).toBe(0);
+    expect(report.opponents).toHaveLength(1);
+    expect(report.opponents[0]).toMatchObject({
+      playerId: 'RIVAL',
+      name: 'Rival Renamed',
+      matches: 2,
+      lastMatchId: secondBody.match.id,
+    });
+    expect(report.opponents[0]).not.toHaveProperty('lastTime');
+    expect(report.opponents.some((o) => o.playerId === 'MATE' || o.playerId === 'OWNER' || o.playerId === 'bot-1')).toBe(false);
   });
 
   it('returns owner eliminations on the match detail but not in summaries', async () => {

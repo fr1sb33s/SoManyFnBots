@@ -70,6 +70,11 @@ export function formatPlayedAt(value: string | null | undefined): string {
   return `${dateText} · ${time}`;
 }
 
+/** Same as formatPlayedAt but without the clock time, e.g. "Yesterday" or "Dec 19". */
+export function formatSeenDate(value: string | null | undefined): string {
+  return formatPlayedAt(value).split(' · ')[0] ?? 'Unknown date';
+}
+
 export function formatFullDate(value: string | null | undefined): string {
   if (!value) return 'Date unknown';
   const date = parseReplayDate(value);

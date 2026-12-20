@@ -1,4 +1,4 @@
-import type { ImportResult, MatchDetail, MatchSummary } from '../types';
+import type { ImportResult, MatchDetail, MatchSummary, OpponentReport } from '../types';
 
 export class ApiError extends Error {
   constructor(
@@ -51,6 +51,10 @@ export const api = {
   async getMatch(id: string): Promise<MatchDetail> {
     const data = await request<{ match: MatchDetail }>(`/api/matches/${encodeURIComponent(id)}`);
     return data.match;
+  },
+
+  async getOpponents(): Promise<OpponentReport> {
+    return request<OpponentReport>('/api/opponents');
   },
 
   async deleteMatch(id: string): Promise<void> {

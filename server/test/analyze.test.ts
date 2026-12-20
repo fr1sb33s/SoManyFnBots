@@ -6,6 +6,7 @@ import {
   formatPlaylist,
   parseRelease,
   sortSummaries,
+  summarizeOpponents,
   toSummary,
 } from '../src/analyze.js';
 import type { RawPlayer } from '../src/types.js';
@@ -65,6 +66,8 @@ describe('buildMatch', () => {
       declaredMaxPlayers: 40,
     });
     expect(match.lobby.bots + match.lobby.realPlayers).toBe(match.lobby.tracked);
+    expect(match.players.find((p) => p.name === 'Rival')).toMatchObject({ playerId: 'RIVAL' });
+    expect(match.players.find((p) => p.name === 'Bot Alpha')).toMatchObject({ playerId: null });
   });
 
   it('derives the headline result from the replay owner and stats event', () => {
@@ -386,6 +389,114 @@ describe('owner eliminations', () => {
     const payload = makeRawPayload();
     delete payload.eliminations;
     expect(buildMatch(payload, meta).eliminations).toEqual([]);
+  });
+});
+
+
+describe('summarizeOpponents', () => {
+  const baseReplay = makeRawPayload().replay;
+  const owner = () =>
+    makePlayer({
+      index: 1,
+      playerId: 'OWNER-ID',
+      epicId: 'OWNER-ID',
+      name: 'Me',
+      isReplayOwner: true,
+      teamIndex: 3,
+    });
+  const build = (sessionId: string, timestamp: string, players: RawPlayer[]) =>
+    buildMatch(
+      makeRawPayload({
+        replay: { ...baseReplay, gameSessionId: sessionId, timestamp },
+        players,
+      }),
+      { ...meta, sourceFile: `${sessionId}.replay` },
+    );
+
+  it('aggregates real opponents by player ID, not by name, and excludes teammates and AI', () => {
+    const matchA = build('session-a', '2026-01-01T10:00:00.000', [
+      owner(),
+      // Teammate in match A: excluded even though they are real.
+      makePlayer({ index: 2, playerId: 'MATE-ID', epicId: 'MATE-ID', name: 'Buddy', teamIndex: 3 }),
+      makePlayer({ index: 3, playerId: 'RIVAL-A', epicId: 'RIVAL-A', name: 'Alpha', teamIndex: 7 }),
+      // Duplicate entry for the same player ID must only count once in a match.
+      makePlayer({ index: 4, playerId: 'RIVAL-A', epicId: 'RIVAL-A', name: 'Alpha', teamIndex: 8 }),
+      makePlayer({ index: 5, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Pal', isBot: true, teamIndex: 9 }),
+      makePlayer({ index: 6, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2 }),
+    ]);
+
+    const matchB = build('session-b', '2026-02-01T10:00:00.000', [
+      owner(),
+      // Same player ID as before, renamed; and now an opponent (not a teammate).
+      makePlayer({ index: 2, playerId: 'MATE-ID', epicId: 'MATE-ID', name: 'Buddy', teamIndex: 5 }),
+      makePlayer({ index: 3, playerId: 'RIVAL-A', epicId: 'RIVAL-A', name: 'Alpha Renamed', teamIndex: 5 }),
+      // Different player ID that happens to share the old display name.
+      makePlayer({ index: 4, playerId: 'RIVAL-B', epicId: 'RIVAL-B', name: 'Alpha', teamIndex: 6 }),
+      makePlayer({ index: 5, playerId: 'RIVAL-C', epicId: 'RIVAL-C', name: 'Bravo', teamIndex: 7 }),
+    ]);
+
+    const report = summarizeOpponents([matchB, matchA]);
+
+    expect(report.analyzedMatches).toBe(2);
+    expect(report.legacyMatches).toBe(0);
+    expect(report.opponents).toEqual([
+      {
+        playerId: 'RIVAL-A',
+        name: 'Alpha Renamed',
+        matches: 2,
+        lastSeen: '2026-02-01T10:00:00.000',
+        lastMatchId: matchB.id,
+      },
+      {
+        playerId: 'RIVAL-B',
+        name: 'Alpha',
+        matches: 1,
+        lastSeen: '2026-02-01T10:00:00.000',
+        lastMatchId: matchB.id,
+      },
+      {
+        playerId: 'RIVAL-C',
+        name: 'Bravo',
+        matches: 1,
+        lastSeen: '2026-02-01T10:00:00.000',
+        lastMatchId: matchB.id,
+      },
+      {
+        playerId: 'MATE-ID',
+        name: 'Buddy',
+        matches: 1,
+        lastSeen: '2026-02-01T10:00:00.000',
+        lastMatchId: matchB.id,
+      },
+    ]);
+  });
+
+  it('skips legacy matches that lack stored player IDs instead of falling back to names', () => {
+    const legacy = build('session-legacy', '2026-03-01T10:00:00.000', [
+      owner(),
+      makePlayer({ index: 2, playerId: 'RIVAL-OLD', epicId: 'RIVAL-OLD', name: 'Old Rival', teamIndex: 7 }),
+    ]);
+    for (const player of legacy.players) {
+      delete (player as unknown as Record<string, unknown>).playerId;
+    }
+
+    const current = build('session-new', '2026-04-01T10:00:00.000', [
+      owner(),
+      makePlayer({ index: 2, playerId: 'RIVAL-NEW', epicId: 'RIVAL-NEW', name: 'New Rival', teamIndex: 7 }),
+    ]);
+
+    const report = summarizeOpponents([legacy, current]);
+    expect(report.analyzedMatches).toBe(1);
+    expect(report.legacyMatches).toBe(1);
+    expect(report.opponents.map((o) => o.playerId)).toEqual(['RIVAL-NEW']);
+  });
+
+  it('skips matches without a replay owner and returns an empty report when there is nothing to aggregate', () => {
+    const noOwner = build('session-no-owner', '2026-05-01T10:00:00.000', [
+      makePlayer({ index: 1, playerId: 'RIVAL-1', epicId: 'RIVAL-1', name: 'Rival', teamIndex: 4 }),
+    ]);
+    expect(summarizeOpponents([noOwner])).toEqual({ opponents: [], analyzedMatches: 0, legacyMatches: 0 });
+    expect(summarizeOpponents([])).toEqual({ opponents: [], analyzedMatches: 0, legacyMatches: 0 });
   });
 });
 

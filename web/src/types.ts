@@ -81,6 +81,8 @@ export interface MatchPlayer {
   name: string;
   isBot: boolean;
   isReplayOwner: boolean;
+  /** Persistent real-player/account ID; absent on matches imported before this was stored. */
+  playerId?: string | null;
   platform: string | null;
   teamIndex: number | null;
   placement: number | null;
@@ -120,4 +122,18 @@ export interface MatchDetail extends MatchSummary {
 export interface ImportResult {
   match: MatchSummary;
   duplicate: boolean;
+}
+
+export interface FrequentOpponent {
+  playerId: string;
+  name: string;
+  matches: number;
+  lastSeen: string | null;
+  lastMatchId: string;
+}
+
+export interface OpponentReport {
+  opponents: FrequentOpponent[];
+  analyzedMatches: number;
+  legacyMatches: number;
 }

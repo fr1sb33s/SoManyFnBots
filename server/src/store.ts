@@ -48,6 +48,11 @@ export class MatchStore {
     return this.matches.get(id);
   }
 
+  /** All stored match details (including players), for library-wide aggregation. */
+  listDetails(): MatchDetail[] {
+    return [...this.matches.values()];
+  }
+
   findByFingerprint(fingerprint: string): MatchDetail | undefined {
     for (const match of this.matches.values()) {
       if (match.fingerprint === fingerprint) return match;

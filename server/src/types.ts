@@ -185,6 +185,8 @@ export interface MatchPlayer {
   name: string;
   isBot: boolean;
   isReplayOwner: boolean;
+  /** Persistent real-player/account ID from the replay; null for AI entries or when unavailable. */
+  playerId: string | null;
   platform: string | null;
   teamIndex: number | null;
   placement: number | null;
@@ -226,4 +228,26 @@ export interface MatchDetail extends MatchSummary {
 export interface ImportResult {
   match: MatchSummary;
   duplicate: boolean;
+}
+
+/** A real player repeatedly found on the opposing side across matches. */
+export interface FrequentOpponent {
+  /** Persistent player/account ID from the replay, used for aggregation. */
+  playerId: string;
+  /** Most recently seen display name for this player ID. */
+  name: string;
+  /** Number of matches where this player was an opponent (one count per match). */
+  matches: number;
+  /** Date of the most recent encounter (played time, falling back to import time). */
+  lastSeen: string | null;
+  /** Match id of the most recent encounter. */
+  lastMatchId: string;
+}
+
+export interface OpponentReport {
+  opponents: FrequentOpponent[];
+  /** Matches with player-ID data that were included in the aggregation. */
+  analyzedMatches: number;
+  /** Matches skipped because they were stored before player IDs were recorded. */
+  legacyMatches: number;
 }

@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import type {
   BuildInfo,
   EliminationVictimKind,
+  FrequentOpponent,
   LobbyBreakdown,
   MatchDetail,
   MatchElimination,
   MatchPlayer,
   MatchSummary,
   MatchTeam,
+  OpponentReport,
   OwnerSummary,
   PlaylistInfo,
   RawElimination,
@@ -95,6 +97,15 @@ function playerName(player: RawPlayer): string {
   const name = player.name?.trim();
   if (name) return name;
   return player.isBot ? 'Unnamed bot' : 'Unknown player';
+}
+
+/** Stable real-player identity from the replay (epic/account id, then platform id). */
+function realPlayerId(player: RawPlayer): string | null {
+  for (const candidate of [player.playerId, player.epicId, player.platformUniqueNetId]) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
 }
 
 function participantKind(player: RawPlayer): EliminationVictimKind {
@@ -313,6 +324,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
       name: playerName(player),
       isBot: player.isBot,
       isReplayOwner: player.isReplayOwner,
+      playerId: player.isBot ? null : realPlayerId(player),
       platform: player.platform ?? null,
       teamIndex: player.teamIndex ?? null,
       placement: player.placement ?? null,
@@ -409,6 +421,81 @@ export function toSummary(detail: MatchDetail): MatchSummary {
     ...summary
   } = detail;
   return summary;
+}
+
+
+/**
+ * Aggregates the most frequent real-player opponents across a library of
+ * matches. Opponents are keyed by their persistent player ID (never by display
+ * name), counted once per match, and teammates of that match's replay owner are
+ * excluded. Matches stored before player IDs were tracked are reported
+ * separately instead of being guessed at from names.
+ */
+export function summarizeOpponents(details: MatchDetail[]): OpponentReport {
+  interface Aggregate extends FrequentOpponent {
+    lastTime: number;
+  }
+
+  const byPlayerId = new Map<string, Aggregate>();
+  let analyzedMatches = 0;
+  let legacyMatches = 0;
+
+  for (const match of details) {
+    if (!match.owner) continue;
+
+    const realNonOwners = match.players.filter((player) => !player.isBot && !player.isReplayOwner);
+    const isLegacy = realNonOwners.some((player) => !('playerId' in player));
+    if (isLegacy) {
+      legacyMatches += 1;
+      continue;
+    }
+    analyzedMatches += 1;
+
+    const ownerTeam = match.owner.teamIndex;
+    const seenInMatch = new Set<string>();
+    const lastSeen = match.playedAt ?? match.importedAt ?? null;
+    const lastTime = timeValue(match);
+
+    for (const player of realNonOwners) {
+      const playerId = player.playerId?.trim();
+      if (!playerId || seenInMatch.has(playerId)) continue;
+      if (ownerTeam !== null && player.teamIndex !== null && player.teamIndex === ownerTeam) continue;
+      seenInMatch.add(playerId);
+
+      const existing = byPlayerId.get(playerId);
+      if (!existing) {
+        byPlayerId.set(playerId, {
+          playerId,
+          name: player.name,
+          matches: 1,
+          lastSeen,
+          lastMatchId: match.id,
+          lastTime,
+        });
+        continue;
+      }
+
+      existing.matches += 1;
+      if (lastTime >= existing.lastTime) {
+        existing.name = player.name;
+        existing.lastSeen = lastSeen;
+        existing.lastMatchId = match.id;
+        existing.lastTime = lastTime;
+      }
+    }
+  }
+
+  const opponents = [...byPlayerId.values()]
+    .sort(
+      (a, b) =>
+        b.matches - a.matches ||
+        b.lastTime - a.lastTime ||
+        a.name.localeCompare(b.name) ||
+        a.playerId.localeCompare(b.playerId),
+    )
+    .map(({ lastTime: _lastTime, ...opponent }) => opponent);
+
+  return { opponents, analyzedMatches, legacyMatches };
 }
 
 /** Newest first, by when the match was played; falls back to import time. */

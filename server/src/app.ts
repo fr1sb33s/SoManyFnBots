@@ -4,7 +4,7 @@ import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { buildMatch, toSummary } from './analyze.js';
+import { buildMatch, summarizeOpponents, toSummary } from './analyze.js';
 import { ReplayDecodeError, type ReplayDecoder } from './parser.js';
 import type { MatchStore } from './store.js';
 import type { ImportResult, MatchDetail, MatchSummary } from './types.js';
@@ -90,6 +90,10 @@ export function createApp({ store, decoder, dataDir, webDist }: AppDeps): expres
 
   app.get('/api/matches', (_req, res) => {
     res.json({ matches: store.list() });
+  });
+
+  app.get('/api/opponents', (_req, res) => {
+    res.json(summarizeOpponents(store.listDetails()));
   });
 
   app.get('/api/matches/:id', (req, res, next) => {

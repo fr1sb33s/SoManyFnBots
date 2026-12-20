@@ -1,17 +1,41 @@
-import { ArrowRight, Bot, FolderOpen, Layers, ShieldCheck, Trophy, Upload, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, Bot, FolderOpen, Layers, ShieldCheck, Swords, Trophy, Upload, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { FilePath, pathWithBreaks } from '../components/FilePath';
 import { MatchCard } from '../components/MatchCard';
 import { OnboardingCard } from '../components/OnboardingCard';
 import { StatCard } from '../components/StatCard';
 import { ErrorState, PageSkeleton } from '../components/States';
+import { api, friendlyError } from '../lib/api';
 import { useMatches } from '../lib/MatchesContext';
 import { useTitle } from '../lib/useTitle';
-import { formatCount, formatPercent, formatTotalTime } from '../lib/format';
+import { formatCount, formatPercent, formatPlayedAt, formatSeenDate, formatTotalTime, initials } from '../lib/format';
+import type { OpponentReport } from '../types';
 
 export function DashboardPage() {
   useTitle('Dashboard · DropLens');
   const { matches, loadError, refresh, pickFiles } = useMatches();
+  const [opponentReport, setOpponentReport] = useState<OpponentReport | null>(null);
+  const [opponentError, setOpponentError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (matches === null) return;
+    let cancelled = false;
+    api
+      .getOpponents()
+      .then((report) => {
+        if (cancelled) return;
+        setOpponentReport(report);
+        setOpponentError(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setOpponentError(friendlyError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matches]);
 
   if (matches === null && !loadError) return <PageSkeleton variant="dashboard" />;
   if (matches === null) {
@@ -124,6 +148,69 @@ export function DashboardPage() {
             </section>
 
             <aside className="dash-aside">
+              <section className="panel opponents-panel" aria-labelledby="opponents-heading">
+                <div className="opponents-head">
+                  <div>
+                    <p className="eyebrow">Rivals</p>
+                    <h2 id="opponents-heading">Frequent opponents</h2>
+                  </div>
+                  <Swords size={18} aria-hidden="true" />
+                </div>
+                <p className="opponents-sub">Real players you&apos;ve faced most often. Teammates and bots are excluded.</p>
+
+                {opponentError ? (
+                  <p className="opponents-empty" role="alert">
+                    {opponentError}
+                  </p>
+                ) : opponentReport === null ? (
+                  <p className="opponents-empty">Loading opponents…</p>
+                ) : opponentReport.opponents.length === 0 ? (
+                  <p className="opponents-empty">
+                    {opponentReport.legacyMatches > 0
+                      ? 'No opponents with player IDs yet. Older matches need to be re-imported before their opponents can be counted.'
+                      : 'No real opponents recorded yet. Import more matches to see who keeps showing up.'}
+                  </p>
+                ) : (
+                  <ol className="opponents-list" aria-label="Most frequent opponents">
+                    {opponentReport.opponents.slice(0, 5).map((opponent, index) => (
+                      <li className="opponent-row" key={opponent.playerId}>
+                        <span className="opponent-rank" aria-hidden="true">
+                          {index + 1}
+                        </span>
+                        <span className="avatar" aria-hidden="true">
+                          {initials(opponent.name)}
+                        </span>
+                        <span className="opponent-info">
+                          <span className="opponent-name" title={opponent.name}>
+                            {opponent.name}
+                          </span>
+                          <span className="opponent-last" title={formatPlayedAt(opponent.lastSeen)}>
+                            Last seen {formatSeenDate(opponent.lastSeen)}
+                          </span>
+                        </span>
+                        <span
+                          className="opponent-count"
+                          title={`${formatCount(opponent.matches)} ${
+                            opponent.matches === 1 ? 'match' : 'matches'
+                          } as opponents`}
+                        >
+                          {formatCount(opponent.matches)} {opponent.matches === 1 ? 'match' : 'matches'}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {opponentReport && opponentReport.legacyMatches > 0 && (
+                  <p className="opponents-note">
+                    {formatCount(opponentReport.legacyMatches)} older{' '}
+                    {opponentReport.legacyMatches === 1 ? 'match predates' : 'matches predate'} player-ID tracking and{' '}
+                    {opponentReport.legacyMatches === 1 ? "isn't" : "aren't"} included. Delete and re-import{' '}
+                    {opponentReport.legacyMatches === 1 ? 'it' : 'them'} to count their opponents.
+                  </p>
+                )}
+              </section>
+
               <section className="panel info-panel">
                 <h2>
                   <FolderOpen size={17} aria-hidden="true" />
