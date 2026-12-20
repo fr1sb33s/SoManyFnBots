@@ -20,12 +20,42 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 
 ## Requirements
 
-- **Node.js ≥ 22.12** and npm (tested with Node 22.12.0, npm 10.9)
-- **.NET 10 SDK** — needed to build and run the C# replay decoder (tested with SDK 10.0.405)
+- **Docker (recommended):** Docker Engine or Docker Desktop with Compose v2. The image bundles Node.js 22 and the .NET 10 runtime, so nothing else is needed on your machine.
+- **Or run from source:** **Node.js ≥ 22.12** and npm (tested with Node 22.12.0, npm 10.9), plus the **.NET 10 SDK** for the C# replay decoder (tested with SDK 10.0.405).
 
 No database or other services are required.
 
 ## Quick start
+
+### Docker (bundles Node.js 22 + .NET 10 runtime)
+
+```bash
+docker compose up -d --build      # build the image and start DropLens
+docker compose logs -f            # optional: follow the server logs
+docker compose down               # stop DropLens (your library stays in the volume)
+```
+
+Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your library is kept in the named `droplens-data` volume mounted at `/app/data`, so it survives rebuilds and `docker compose down`. Run `docker compose down -v` only if you want to erase it.
+
+Prefer plain Docker? The same image works without Compose:
+
+```bash
+docker build -t droplens .
+docker run -d --name droplens \
+  -p 127.0.0.1:8787:8787 \
+  -v droplens-data:/app/data \
+  droplens
+```
+
+What's in the image:
+
+- **Multi-stage build** — `mcr.microsoft.com/dotnet/sdk:10.0` compiles and publishes the C# decoder; `node:22-bookworm-slim` builds the server and web app; the runtime stage is `node:22-bookworm-slim` plus the **.NET 10 runtime** (installed with `dotnet-install.sh`; no SDK or build tools left behind), production-only `node_modules`, the compiled server, built web app and published decoder.
+- **Non-root** — runs as the `node` user.
+- **Healthcheck** — polls `/api/health`; `docker ps` shows `healthy` once ready.
+- **Local by default** — inside the container the API listens on `0.0.0.0:8787` (required for Docker port publishing), but both `compose.yaml` and the command above publish it only to `127.0.0.1` on your machine. Keep that loopback binding to keep DropLens local. To use a different host port, change the left side, e.g. `-p 127.0.0.1:9000:8787`.
+- To pass extra settings, use `-e` with `docker run` or an `environment:` block in `compose.yaml`.
+
+### From source (Node.js + .NET SDK)
 
 ```bash
 npm install          # install server + web dependencies
@@ -41,7 +71,15 @@ Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done.
 2. builds the Express server to `server/dist`
 3. builds the React frontend to `web/dist`
 
-The server spawns the decoder DLL through `dotnet`. If `dotnet` is not on your `PATH`, set `DOTNET_ROOT` (the server will use `<DOTNET_ROOT>/dotnet`) or `DROPLENS_DOTNET` to the full path of the `dotnet` executable before `npm start`.
+The server spawns the decoder DLL through `dotnet` and looks for it automatically, in this order:
+
+1. `DROPLENS_DOTNET` if set (full path to the executable)
+2. `DOTNET_ROOT` if set and it contains `dotnet`
+3. `~/.dotnet` (where the `dotnet-install.sh` script installs by default)
+4. system-wide locations (`/usr/share/dotnet`, `/usr/local/share/dotnet`, `/usr/lib/dotnet`, `/opt/dotnet`; `Program Files\dotnet` on Windows)
+5. `dotnet` on your `PATH`
+
+So a normal SDK/runtime install needs no extra environment variables. The server logs the runtime it chose at startup and prints a warning if no .NET 10 runtime can be found. If `dotnet` lives somewhere unusual, set `DROPLENS_DOTNET` to its full path before `npm start`.
 
 ### Development
 
@@ -97,8 +135,8 @@ A few honest details:
 
 ### Data & privacy
 
-- The API binds to `127.0.0.1` only and serves the web app from the same origin; the UI makes no external network requests.
-- Your library is stored in **`data/matches.json`** (git-ignored). Back it up or inspect it freely.
+- The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests (fonts and icons are bundled). In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
+- Your library is stored in **`data/matches.json`** from source, or in the **`droplens-data`** Docker volume (`/app/data/matches.json`). Both are easy to back up or inspect, and neither is in the image or git.
 - Deleting a match removes it from the library only. Your original `.replay` file is never modified or removed.
 - Temporary uploads live in `data/uploads/` and are deleted after each import attempt.
 
@@ -107,13 +145,13 @@ A few honest details:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8787` | Local port for the API / production server |
-| `HOST` | `127.0.0.1` | Bind address (keep it on localhost) |
-| `DROPLENS_DATA_DIR` | `<repo>/data` | Where `matches.json` and temporary uploads live |
-| `DROPLENS_DOTNET` | `dotnet` (or `$DOTNET_ROOT/dotnet`) | Path to the `dotnet` executable |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address. Keep `127.0.0.1` from source; the container needs `0.0.0.0` and is published to host loopback instead |
+| `DROPLENS_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where `matches.json` and temporary uploads live |
+| `DROPLENS_DOTNET` | auto-detected | Full path to the `dotnet` executable; overrides the lookup described above |
 | `DROPLENS_PARSER_DLL` | `parser/bin/Release/net10.0/ReplayDecoder.dll` | Override the decoder DLL path |
-| `DOTNET_ROOT` | — | Honoured to locate `dotnet` when it isn't on `PATH` |
+| `DOTNET_ROOT` | — | Install root checked during `dotnet` lookup when set (`~/.dotnet` and system folders are checked even without it) |
 
-If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
+The Docker image already sets `NODE_ENV=production`, `PORT=8787`, `HOST=0.0.0.0`, `DROPLENS_DATA_DIR=/app/data` and `DOTNET_ROOT=/usr/share/dotnet`. If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
 
 ## API reference
 
@@ -158,19 +196,23 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 - **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, lobby breakdown, per-team counts, ordering, and never-invent-data rules.
 - **`server/src/store.ts`** keeps matches in memory and persists atomically (temp file + rename) to `data/matches.json`, serialising concurrent writes.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
-- **`server/src/parser.ts`** spawns `dotnet <ReplayDecoder.dll> <replay>`, guards output size, and maps failures into readable messages without leaking host paths.
+- **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, guards output size, and maps failures into readable messages without leaking host paths.
+- **`server/src/index.ts`** bootstraps the store and app, logs the chosen decoder runtime, and warns at startup if no .NET 10 runtime is available.
 - **`web/src/lib/MatchesContext.tsx`** owns the match library and a sequential upload queue; components under `web/src/components` and pages under `web/src/pages` render it.
+- **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs it with a persistent `droplens-data` volume, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
 
 ## Testing
 
 ```bash
-npm test             # 28 Vitest tests: playlist formatting, analysis rules, API + store
+npm test             # 36 Vitest tests: playlist formatting, analysis rules, dotnet lookup, API + store
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, temp-file cleanup and persistence.
+The test suite covers playlist label heuristics, release parsing, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, temp-file cleanup, persistence and `dotnet` executable discovery.
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters, roster tabs and search, victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
+
+The container was built and checked with Docker Desktop (Docker Engine 29.10.2): `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through the named volume, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 
 **Verified against real replays** (with FortniteReplayReader 3.2.0):
 
@@ -188,7 +230,8 @@ The UI was also verified end-to-end in a headless browser: onboarding, importing
 - **Bot counts reflect the game's AI flag**, including special AI-controlled characters, as explained above. Treat the numbers as "AI-flagged participants in this replay".
 - **No kill feed, map, storm or timeline yet.** `ParseMode.Minimal` was chosen to keep imports fast; richer event data would require a different parse mode and more storage.
 - **Map data is usually absent** in replays, so DropLens only shows a map when one is actually reported.
-- **Single-user, local by design.** There is no authentication. Don't set `HOST=0.0.0.0` on an untrusted network.
+- **Single-user, local by design.** There is no authentication. Keep `HOST=127.0.0.1` when running from source, and in Docker keep the published port bound to `127.0.0.1` (the container's internal `0.0.0.0` is only reached through Docker's port mapping). Don't expose DropLens on an untrusted network.
+- **Docker footprint.** The image is about 600 MB because it carries both the Node.js 22 base and the .NET 10 runtime. The first build needs internet access for base images, NuGet and npm packages; DropLens itself makes no outbound requests while running.
 
 ## Credits
 

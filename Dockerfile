@@ -1,0 +1,101 @@
+# syntax=docker/dockerfile:1
+
+# DropLens — self-contained image with the .NET 10 runtime and Node.js 22.
+#
+#   docker build -t droplens .
+#   docker run --rm -p 127.0.0.1:8787:8787 -v droplens-data:/app/data droplens
+#
+# The API listens on 0.0.0.0 *inside* the container (required for port
+# publishing); publish it to 127.0.0.1 only so it stays local to your machine.
+
+# ---------------------------------------------------------------------------
+# 1. Build the C# replay decoder with the .NET 10 SDK
+# ---------------------------------------------------------------------------
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS parser-build
+
+WORKDIR /src/parser
+
+# Restore first so NuGet packages are cached unless the project changes.
+COPY parser/ReplayDecoder.csproj ./
+RUN dotnet restore ReplayDecoder.csproj
+
+COPY parser/Program.cs ./
+RUN dotnet publish ReplayDecoder.csproj -c Release --no-restore -o /out/parser
+
+# ---------------------------------------------------------------------------
+# 2. Build the Node server and the React web app (Node 22)
+# ---------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS node-build
+
+WORKDIR /src
+
+# Install workspace dependencies against the lockfile.
+COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY web/package.json web/package.json
+RUN npm ci
+
+COPY server server
+COPY web web
+RUN npm run build -w server && npm run build -w web
+
+# ---------------------------------------------------------------------------
+# 3. Production-only Node dependencies for the runtime image
+# ---------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS node-deps
+
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY web/package.json web/package.json
+RUN npm ci --omit=dev
+
+# ---------------------------------------------------------------------------
+# 4. Runtime image: Node.js 22 + .NET 10 runtime
+# ---------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS runtime
+
+# The framework-dependent decoder only needs the .NET runtime (not the SDK).
+# Node.js is already on the base image; curl is only used to fetch the runtime.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl libicu72 libssl3 \
+ && curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
+ && bash /tmp/dotnet-install.sh \
+      --channel 10.0 \
+      --runtime dotnet \
+      --install-dir /usr/share/dotnet \
+      --no-path \
+ && ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+ && rm -f /tmp/dotnet-install.sh \
+ && rm -rf /var/lib/apt/lists/* \
+ && dotnet --list-runtimes
+
+ENV NODE_ENV=production \
+    PORT=8787 \
+    HOST=0.0.0.0 \
+    DROPLENS_DATA_DIR=/app/data \
+    DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1
+
+WORKDIR /app
+
+# Runtime pieces only: compiled server, built web app, published decoder, deps.
+COPY --from=node-deps --chown=node:node /src/node_modules ./node_modules
+COPY --from=node-build --chown=node:node /src/server/dist ./server/dist
+COPY --from=node-build --chown=node:node /src/web/dist ./web/dist
+COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net10.0
+COPY --chown=node:node server/package.json ./server/package.json
+
+# Matches (data/matches.json) and temporary uploads live here; mount a volume
+# on /app/data to keep your library across container rebuilds.
+RUN mkdir -p /app/data && chown -R node:node /app/data
+
+USER node
+EXPOSE 8787
+VOLUME ["/app/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8787) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "server/dist/index.js"]

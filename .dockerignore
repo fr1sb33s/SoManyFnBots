@@ -1,0 +1,27 @@
+# Local installs and build output are rebuilt inside the image
+node_modules
+**/node_modules
+**/dist
+parser/bin
+parser/obj
+*.tsbuildinfo
+
+# Local data never goes into the image
+data
+fixtures
+*.replay
+*.log
+
+# Repo extras not needed to build or run the container
+.git
+.gitignore
+docs
+.vscode
+.idea
+.DS_Store
+
+# Container files themselves
+Dockerfile
+.dockerignore
+compose.yaml
+README.md

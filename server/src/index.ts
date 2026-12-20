@@ -1,8 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
-import { DotnetReplayDecoder } from './parser.js';
+import { DotnetReplayDecoder, resolveDotnetPath } from './parser.js';
 import { MatchStore } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -13,17 +14,7 @@ const dataDir = process.env.DROPLENS_DATA_DIR
   ? path.resolve(process.env.DROPLENS_DATA_DIR)
   : path.join(rootDir, 'data');
 
-function resolveDotnet(): string {
-  if (process.env.DROPLENS_DOTNET) return process.env.DROPLENS_DOTNET;
-  if (process.env.DOTNET_ROOT) {
-    const candidate = path.join(
-      process.env.DOTNET_ROOT,
-      process.platform === 'win32' ? 'dotnet.exe' : 'dotnet',
-    );
-    if (existsSync(candidate)) return candidate;
-  }
-  return process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-}
+const dotnetPath = resolveDotnetPath();
 
 const parserDll = process.env.DROPLENS_PARSER_DLL
   ? path.resolve(process.env.DROPLENS_PARSER_DLL)
@@ -34,7 +25,7 @@ const webDist = path.join(rootDir, 'web', 'dist');
 const store = new MatchStore(path.join(dataDir, 'matches.json'));
 await store.init();
 
-const decoder = new DotnetReplayDecoder(resolveDotnet(), parserDll);
+const decoder = new DotnetReplayDecoder(dotnetPath, parserDll);
 const app = createApp({ store, decoder, dataDir, webDist });
 
 const port = Number(process.env.PORT ?? 8787);
@@ -45,9 +36,28 @@ if (!existsSync(parserDll)) {
   console.warn('[droplens] Run "npm run build:parser" before importing replays.');
 }
 
+// Warn at startup rather than letting every upload fail with a decode error.
+const runtimeCheck = spawnSync(dotnetPath, ['--list-runtimes'], {
+  encoding: 'utf8',
+  windowsHide: true,
+  env: { ...process.env, DOTNET_NOLOGO: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1' },
+});
+const hasDotnet10Runtime =
+  !runtimeCheck.error &&
+  runtimeCheck.status === 0 &&
+  /Microsoft\.NETCore\.App\s+10\./.test(runtimeCheck.stdout ?? '');
+
+if (!hasDotnet10Runtime) {
+  console.warn(`[droplens] .NET 10 runtime was not found via "${dotnetPath}".`);
+  console.warn(
+    '[droplens] Install the .NET 10 SDK (or runtime), or set DROPLENS_DOTNET to its full path, then restart.',
+  );
+}
+
 const server = app.listen(port, host, () => {
   console.log(`\n  DropLens is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
-  console.log(`  Data folder: ${dataDir}\n`);
+  console.log(`  Data folder: ${dataDir}`);
+  console.log(`  Decoder runtime: ${dotnetPath}\n`);
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {

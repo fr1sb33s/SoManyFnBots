@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { RawReplayPayload } from './types.js';
 
 export class ReplayDecodeError extends Error {
@@ -14,6 +16,52 @@ export interface ReplayDecoder {
 }
 
 const MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
+
+/**
+ * Finds the `dotnet` executable.
+ *
+ * Resolution order:
+ * 1. `DROPLENS_DOTNET` (explicit override, full path)
+ * 2. `DOTNET_ROOT` (dotnet-install.sh style installs)
+ * 3. Well-known install folders: `~/.dotnet`, then system-wide locations
+ *    (`/usr/share/dotnet`, `/usr/local/share/dotnet`, …) or Program Files on Windows
+ * 4. `dotnet` from `PATH`
+ *
+ * This lets the server work after a normal SDK/runtime install or a
+ * dotnet-install.sh install into the home folder, without extra env vars.
+ */
+export function resolveDotnetPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir(),
+  fileExists: (candidate: string) => boolean = existsSync,
+): string {
+  const exeName = platform === 'win32' ? 'dotnet.exe' : 'dotnet';
+
+  const explicit = env.DROPLENS_DOTNET?.trim();
+  if (explicit) return explicit;
+
+  const roots: string[] = [];
+  const dotnetRoot = env.DOTNET_ROOT?.trim();
+  if (dotnetRoot) roots.push(dotnetRoot);
+  roots.push(path.join(homeDir, '.dotnet'));
+
+  if (platform === 'win32') {
+    for (const key of ['ProgramFiles', 'ProgramFiles(x86)']) {
+      const programFiles = env[key]?.trim();
+      if (programFiles) roots.push(path.join(programFiles, 'dotnet'));
+    }
+  } else {
+    roots.push('/usr/share/dotnet', '/usr/local/share/dotnet', '/usr/lib/dotnet', '/opt/dotnet');
+  }
+
+  for (const root of roots) {
+    const candidate = path.join(root, exeName);
+    if (fileExists(candidate)) return candidate;
+  }
+
+  return exeName;
+}
 
 /**
  * Runs the C# decoder (`parser/Program.cs`) against a replay file.
@@ -73,7 +121,7 @@ export class DotnetReplayDecoder implements ReplayDecoder {
         if (error.code === 'ENOENT') {
           fail(
             new ReplayDecodeError(
-              'The .NET runtime was not found. Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server.',
+              'The .NET runtime was not found (looked on PATH and in the usual install folders such as ~/.dotnet and /usr/share/dotnet). Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server, or set DROPLENS_DOTNET to the full path of dotnet.',
             ),
           );
           return;

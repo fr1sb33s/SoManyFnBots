@@ -1,0 +1,14 @@
+services:
+  droplens:
+    build: .
+    image: droplens:local
+    container_name: droplens
+    ports:
+      # Bound to host loopback only: DropLens stays local to this machine.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - droplens-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  droplens-data:
