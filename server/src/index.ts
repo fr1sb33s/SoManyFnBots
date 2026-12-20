@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
-import { DotnetReplayDecoder, resolveDotnetPath } from './parser.js';
+import { DEFAULT_DECODE_TIMEOUT_MS, DotnetReplayDecoder, resolveDotnetPath } from './parser.js';
 import { MatchStore } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,18 @@ const dataDir = process.env.DROPLENS_DATA_DIR
 
 const dotnetPath = resolveDotnetPath();
 
+function readTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_DECODE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    console.warn(`[droplens] Ignoring invalid DROPLENS_DECODE_TIMEOUT_MS="${raw}"; using ${DEFAULT_DECODE_TIMEOUT_MS} ms.`);
+    return DEFAULT_DECODE_TIMEOUT_MS;
+  }
+  return Math.floor(parsed);
+}
+
+const decodeTimeoutMs = readTimeoutMs(process.env.DROPLENS_DECODE_TIMEOUT_MS);
+
 const parserDll = process.env.DROPLENS_PARSER_DLL
   ? path.resolve(process.env.DROPLENS_PARSER_DLL)
   : path.join(rootDir, 'parser', 'bin', 'Release', 'net10.0', 'ReplayDecoder.dll');
@@ -25,7 +37,7 @@ const webDist = path.join(rootDir, 'web', 'dist');
 const store = new MatchStore(path.join(dataDir, 'matches.json'));
 await store.init();
 
-const decoder = new DotnetReplayDecoder(dotnetPath, parserDll);
+const decoder = new DotnetReplayDecoder(dotnetPath, parserDll, decodeTimeoutMs);
 const app = createApp({ store, decoder, dataDir, webDist });
 
 const port = Number(process.env.PORT ?? 8787);

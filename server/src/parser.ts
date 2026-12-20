@@ -17,6 +17,9 @@ export interface ReplayDecoder {
 
 const MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
 
+/** Stop a decoder that never finishes so one bad replay cannot stall the import queue. */
+export const DEFAULT_DECODE_TIMEOUT_MS = 30_000;
+
 /**
  * Finds the `dotnet` executable.
  *
@@ -70,6 +73,7 @@ export class DotnetReplayDecoder implements ReplayDecoder {
   constructor(
     private readonly dotnetPath: string,
     private readonly dllPath: string,
+    private readonly timeoutMs: number = DEFAULT_DECODE_TIMEOUT_MS,
   ) {}
 
   decode(replayPath: string): Promise<RawReplayPayload> {
@@ -92,14 +96,35 @@ export class DotnetReplayDecoder implements ReplayDecoder {
       let stdoutBytes = 0;
       let stderrBytes = 0;
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+
+      const clearTimer = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
 
       const fail = (error: ReplayDecodeError) => {
         if (settled) return;
         settled = true;
+        clearTimer();
         reject(error);
       };
 
+      timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        const limit =
+          this.timeoutMs >= 1000 ? `${Math.round(this.timeoutMs / 1000)} seconds` : `${this.timeoutMs} ms`;
+        fail(
+          new ReplayDecodeError(
+            `The decoder was stopped after ${limit} without finishing. The replay may be damaged or use a format the decoder cannot handle yet.`,
+          ),
+        );
+      }, this.timeoutMs);
+
       child.stdout.on('data', (chunk: Buffer) => {
+        if (settled) return;
         stdoutBytes += chunk.length;
         if (stdoutBytes > MAX_OUTPUT_BYTES) {
           child.kill();
@@ -111,7 +136,7 @@ export class DotnetReplayDecoder implements ReplayDecoder {
 
       child.stderr.on('data', (chunk: Buffer) => {
         // Only keep the first chunk(s); error output from the decoder is one line.
-        if (stderrBytes < 16_384) {
+        if (!settled && stderrBytes < 16_384) {
           stderr.push(chunk);
           stderrBytes += chunk.length;
         }
@@ -153,6 +178,7 @@ export class DotnetReplayDecoder implements ReplayDecoder {
             return;
           }
           settled = true;
+          clearTimer();
           resolve(payload);
         } catch {
           fail(new ReplayDecodeError('The decoder returned a result that could not be read.'));

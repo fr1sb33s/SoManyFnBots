@@ -118,7 +118,7 @@ What happens on import:
 4. The temporary upload is deleted — only the decoded JSON is kept in `data/matches.json`.
 5. The UI updates immediately with a toast (or a readable error if the replay can't be decoded).
 
-Each decoded match takes roughly 1–2 seconds on the sample replays.
+Each decoded match takes roughly 1–2 seconds on the sample replays. If the decoder hangs on a damaged or unsupported replay, DropLens stops it after 30 seconds and reports an error, so the rest of a bulk import keeps going.
 
 ### How bots are counted
 
@@ -160,6 +160,7 @@ Other honest details:
 | `DROPLENS_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where `matches.json` and temporary uploads live |
 | `DROPLENS_DOTNET` | auto-detected | Full path to the `dotnet` executable; overrides the lookup described above |
 | `DROPLENS_PARSER_DLL` | `parser/bin/Release/net10.0/ReplayDecoder.dll` | Override the decoder DLL path |
+| `DROPLENS_DECODE_TIMEOUT_MS` | `30000` | Stop a decoder process that runs longer than this and report a decode error; the rest of the import queue continues |
 | `DOTNET_ROOT` | — | Install root checked during `dotnet` lookup when set (`~/.dotnet` and system folders are checked even without it) |
 
 The Docker image already sets `NODE_ENV=production`, `PORT=8787`, `HOST=0.0.0.0`, `DROPLENS_DATA_DIR=/app/data` and `DOTNET_ROOT=/usr/share/dotnet`. If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
@@ -207,7 +208,7 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 - **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, ordering, and never-invent-data rules.
 - **`server/src/store.ts`** keeps matches in memory and persists atomically (temp file + rename) to `data/matches.json`, serialising concurrent writes.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
-- **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, guards output size, and maps failures into readable messages without leaking host paths.
+- **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, enforces a decode timeout, guards output size, and maps failures into readable messages without leaking host paths.
 - **`server/src/index.ts`** bootstraps the store and app, logs the chosen decoder runtime, and warns at startup if no .NET 10 runtime is available.
 - **`web/src/lib/MatchesContext.tsx`** owns the match library and a sequential upload queue; components under `web/src/components` and pages under `web/src/pages` render it.
 - **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs it with a persistent `droplens-data` volume, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
@@ -215,17 +216,17 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 41 Vitest tests: playlist formatting, analysis rules, dotnet lookup, API + store
+npm test             # 43 Vitest tests: playlist formatting, analysis rules, dotnet lookup, decode timeout, API + store
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, temp-file cleanup, persistence and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, persistence and `dotnet` executable discovery.
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters, roster tabs and search, victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
 The container was built and checked with Docker Desktop (Docker Engine 29.10.2): `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through the named volume, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 
-**Verified against real replays** (with FortniteReplayReader 3.2.0):
+**Verified against real replays** (with FortniteReplayReader 3.2.1):
 
 | Replay | Playlist label | Real players | Bots | Tracked | NPCs excluded | Overflow excluded | Owner result |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -241,7 +242,7 @@ All counts satisfy `tracked = realPlayers + bots = players.length ≤ 100`, with
 
 ## Limitations & notes
 
-- **Replay-format coverage depends on FortniteReplayReader.** It handles current and older formats well (verified from the Chapter 2 Season 6 sample through Chapter 7 / `++Fortnite+Release-44.10` captures), but a future Fortnite patch can break decoding until the library updates. When that happens the UI shows the decoder's error message instead of failing silently.
+- **Replay-format coverage depends on FortniteReplayReader.** It handles current and older formats well (verified from the Chapter 2 Season 6 sample through Chapter 7 / `++Fortnite+Release-44.10` captures), but a future Fortnite patch can break decoding until the library updates. When that happens the UI shows the decoder's error message instead of failing silently, and the 30-second decode timeout stops a hung decoder so one bad file cannot block a bulk import.
 - **Bot counts require both the AI flag and a bot ID.** Scripted NPCs and other special AI that are flagged `IsBot` but have no `BotUniqueId` are reported as NPCs and excluded. Lobby counts are capped at 100 players; overflow entries are reported separately and never counted.
 - **No kill feed, map, storm or timeline yet.** `ParseMode.Minimal` was chosen to keep imports fast; richer event data would require a different parse mode and more storage.
 - **Map data is usually absent** in replays, so DropLens only shows a map when one is actually reported.
