@@ -564,6 +564,18 @@ h2 {
   padding: 2px 6px;
   font-size: 9.5px;
 }
+.badge-favorite {
+  max-width: 100%;
+  border-color: rgba(255, 209, 102, 0.32);
+  background: var(--win-soft);
+  color: #ffe6a3;
+}
+
+.badge-favorite-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ==========================================================================
    Stats cards
@@ -758,6 +770,190 @@ h2 {
 
 .info-panel .small code {
   white-space: normal;
+}
+
+/* Favorites */
+
+.favorites-panel {
+  padding: 18px;
+  background: linear-gradient(180deg, rgba(17, 27, 41, 0.92), rgba(10, 17, 27, 0.92));
+}
+
+.favorites-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.favorites-head .eyebrow {
+  margin-bottom: 6px;
+}
+
+.favorites-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+
+.favorites-head > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--win);
+}
+
+.favorites-sub {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.favorite-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.favorite-form input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  font-size: 12.5px;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.favorite-form input::placeholder {
+  color: var(--faint);
+}
+
+.favorite-form input:focus {
+  border-color: rgba(255, 209, 102, 0.5);
+  box-shadow: 0 0 0 3px rgba(255, 209, 102, 0.1);
+}
+
+.favorite-add-btn {
+  justify-content: center;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.favorites-error {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.favorites-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.favorite-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.026);
+}
+
+.favorite-row.is-seen {
+  border-color: rgba(255, 209, 102, 0.35);
+  background: var(--win-soft);
+}
+
+.favorite-star {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--faint);
+}
+
+.favorite-row.is-seen .favorite-star {
+  border-color: rgba(255, 209, 102, 0.35);
+  background: rgba(255, 209, 102, 0.15);
+  color: var(--win);
+}
+
+.favorite-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.favorite-name {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.favorite-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.favorite-row.is-seen .favorite-meta {
+  color: #d9c58f;
+}
+
+.favorite-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  transition:
+    color 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.favorite-remove:hover {
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--danger);
+}
+
+.favorites-empty {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 /* Frequent opponents */
@@ -1678,6 +1874,32 @@ h2 {
   font-size: clamp(28px, 3.4vw, 40px);
 }
 
+.hero-favorite {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-top: 12px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 209, 102, 0.28);
+  border-radius: 999px;
+  background: var(--win-soft);
+  color: #ffe6a3;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.hero-favorite > svg {
+  flex: none;
+  color: var(--win);
+}
+
+.hero-favorite .player-link {
+  color: var(--text);
+  font-weight: 750;
+}
+
 .hero-killer {
   display: inline-flex;
   align-items: center;
@@ -2408,6 +2630,10 @@ h2 {
 
 .roster-table tr.is-owner {
   background: rgba(200, 255, 62, 0.04);
+}
+
+.roster-table tr.is-favorite {
+  background: rgba(255, 209, 102, 0.05);
 }
 
 .player-cell {

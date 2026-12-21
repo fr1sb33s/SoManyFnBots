@@ -58,11 +58,11 @@ export async function importReplayFile({
   if (existing) {
     if (existing.uploadVersion !== uploadVersion) {
       await store.replace(existing.id, detail);
-      return { match: toSummary(detail), duplicate: false, reparsed: true };
+      return { match: toSummary(store.get(existing.id) ?? detail), duplicate: false, reparsed: true };
     }
     return { match: toSummary(existing), duplicate: true };
   }
 
   await store.add(detail);
-  return { match: toSummary(detail), duplicate: false };
+  return { match: toSummary(store.get(detail.id) ?? detail), duplicate: false };
 }

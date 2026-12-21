@@ -76,6 +76,7 @@ export interface MatchSummary {
   owner: OwnerSummary | null;
   /** Missing on matches imported before eliminator tracking. */
   eliminatedBy?: MatchEliminator | null;
+  favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
 }
 
@@ -132,6 +133,18 @@ export interface ImportResult {
   match: MatchSummary;
   duplicate: boolean;
   reparsed?: boolean;
+}
+
+export interface FavoritePlayerRef {
+  playerId: string;
+  name: string;
+}
+
+export interface FavoritePlayer extends FavoritePlayerRef {
+  createdAt: string;
+  matches: number;
+  lastSeen: string | null;
+  lastMatchId: string | null;
 }
 
 export interface FrequentOpponent {

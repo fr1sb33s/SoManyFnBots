@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Bot, FolderOpen, Layers, ShieldCheck, Swords, Trophy, Upload, Users } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowRight, Bot, FolderOpen, Layers, ShieldCheck, Star, Swords, Trophy, Upload, Users, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { FilePath, pathWithBreaks } from '../components/FilePath';
 import { MatchCard } from '../components/MatchCard';
@@ -11,13 +11,20 @@ import { api, friendlyError } from '../lib/api';
 import { useMatches } from '../lib/MatchesContext';
 import { useTitle } from '../lib/useTitle';
 import { formatCount, formatPercent, formatPlayedAt, formatSeenDate, formatTotalTime, initials } from '../lib/format';
-import type { OpponentReport } from '../types';
+import type { FavoritePlayer, OpponentReport } from '../types';
 
 export function DashboardPage() {
   useTitle('Dashboard · DropLens');
   const { matches, loadError, refresh, pickFiles } = useMatches();
   const [opponentReport, setOpponentReport] = useState<OpponentReport | null>(null);
   const [opponentError, setOpponentError] = useState<string | null>(null);
+  const [favorites, setFavorites] = useState<FavoritePlayer[] | null>(null);
+  const [favoritesError, setFavoritesError] = useState<string | null>(null);
+  const [favoriteId, setFavoriteId] = useState('');
+  const [favoriteName, setFavoriteName] = useState('');
+  const [favoriteSaving, setFavoriteSaving] = useState(false);
+  const [favoriteRemoving, setFavoriteRemoving] = useState<string | null>(null);
+  const [favoriteFormError, setFavoriteFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (matches === null) return;
@@ -32,6 +39,25 @@ export function DashboardPage() {
       .catch((error: unknown) => {
         if (cancelled) return;
         setOpponentError(friendlyError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matches]);
+
+  useEffect(() => {
+    if (matches === null) return;
+    let cancelled = false;
+    api
+      .listFavorites()
+      .then((list) => {
+        if (cancelled) return;
+        setFavorites(list);
+        setFavoritesError(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setFavoritesError(friendlyError(error));
       });
     return () => {
       cancelled = true;
@@ -67,6 +93,48 @@ export function DashboardPage() {
   const bestPlacement = placements.length > 0 ? Math.min(...placements) : null;
   const overallBotShare = totalTracked > 0 ? totalBots / totalTracked : 0;
   const realPerMatch = total > 0 ? totalReal / total : 0;
+
+  const handleAddFavorite = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const id = favoriteId.trim();
+    const name = favoriteName.trim();
+    if (!id || !name) {
+      setFavoriteFormError('Enter both a player ID and a username.');
+      return;
+    }
+    setFavoriteSaving(true);
+    setFavoriteFormError(null);
+    try {
+      const { favorite } = await api.addFavorite(id, name);
+      setFavorites((prev) => {
+        const list = prev ?? [];
+        const index = list.findIndex((entry) => entry.playerId === favorite.playerId);
+        if (index >= 0) return list.map((entry, position) => (position === index ? favorite : entry));
+        return [...list, favorite];
+      });
+      setFavoriteId('');
+      setFavoriteName('');
+      await refresh();
+    } catch (error) {
+      setFavoriteFormError(friendlyError(error));
+    } finally {
+      setFavoriteSaving(false);
+    }
+  };
+
+  const handleRemoveFavorite = async (playerId: string) => {
+    setFavoriteRemoving(playerId);
+    setFavoriteFormError(null);
+    try {
+      await api.removeFavorite(playerId);
+      setFavorites((prev) => (prev ?? []).filter((entry) => entry.playerId !== playerId));
+      await refresh();
+    } catch (error) {
+      setFavoriteFormError(friendlyError(error));
+    } finally {
+      setFavoriteRemoving(null);
+    }
+  };
 
   return (
     <div className="page">
@@ -149,6 +217,90 @@ export function DashboardPage() {
             </section>
 
             <aside className="dash-aside">
+              <section className="panel favorites-panel" aria-labelledby="favorites-heading">
+                <div className="favorites-head">
+                  <div>
+                    <p className="eyebrow">Watchlist</p>
+                    <h2 id="favorites-heading">Favorites</h2>
+                  </div>
+                  <Star size={18} aria-hidden="true" />
+                </div>
+                <p className="favorites-sub">
+                  Add player IDs you care about (for example streamers) and flag them when they show up in your
+                  matches.
+                </p>
+
+                <form className="favorite-form" onSubmit={(event) => void handleAddFavorite(event)}>
+                  <input
+                    type="text"
+                    value={favoriteId}
+                    onChange={(event) => setFavoriteId(event.target.value)}
+                    placeholder="Player ID (Epic account ID)"
+                    aria-label="Favorite player ID"
+                    autoComplete="off"
+                  />
+                  <input
+                    type="text"
+                    value={favoriteName}
+                    onChange={(event) => setFavoriteName(event.target.value)}
+                    placeholder="Username"
+                    aria-label="Favorite username"
+                    autoComplete="off"
+                  />
+                  <button type="submit" className="btn btn-primary favorite-add-btn" disabled={favoriteSaving}>
+                    <Star size={14} aria-hidden="true" />
+                    {favoriteSaving ? 'Adding…' : 'Add favorite'}
+                  </button>
+                </form>
+
+                {favoriteFormError && (
+                  <p className="favorites-error" role="alert">
+                    {favoriteFormError}
+                  </p>
+                )}
+                {favoritesError ? (
+                  <p className="favorites-error" role="alert">
+                    {favoritesError}
+                  </p>
+                ) : favorites === null ? (
+                  <p className="favorites-empty">Loading favorites…</p>
+                ) : favorites.length === 0 ? (
+                  <p className="favorites-empty">No favorites yet. Add a player ID above to start flagging them.</p>
+                ) : (
+                  <ul className="favorites-list">
+                    {favorites.map((favorite) => (
+                      <li
+                        className={`favorite-row${favorite.matches > 0 ? ' is-seen' : ''}`}
+                        key={favorite.playerId}
+                      >
+                        <span className="favorite-star" aria-hidden="true">
+                          <Star size={14} fill={favorite.matches > 0 ? 'currentColor' : 'none'} />
+                        </span>
+                        <span className="favorite-info">
+                          <PlayerLink name={favorite.name} className="favorite-name" />
+                          <span className="favorite-meta" title={`Player ID: ${favorite.playerId}`}>
+                            {favorite.matches > 0
+                              ? `Seen in ${formatCount(favorite.matches)} ${
+                                  favorite.matches === 1 ? 'match' : 'matches'
+                                }${favorite.lastSeen ? ` · ${formatSeenDate(favorite.lastSeen)}` : ''}`
+                              : 'Not seen yet'}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="favorite-remove"
+                          onClick={() => void handleRemoveFavorite(favorite.playerId)}
+                          disabled={favoriteRemoving === favorite.playerId}
+                          aria-label={`Remove ${favorite.name} from favorites`}
+                        >
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
               <section className="panel opponents-panel" aria-labelledby="opponents-heading">
                 <div className="opponents-head">
                   <div>

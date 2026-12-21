@@ -180,6 +180,8 @@ export interface MatchSummary {
   owner: OwnerSummary | null;
   /** Who eliminated the replay owner in their final death; null when no player killer was recorded. */
   eliminatedBy: MatchEliminator | null;
+  /** Favorites found in this match's tracked roster (computed from the favorites table). */
+  favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
 }
 
@@ -242,6 +244,20 @@ export interface ImportResult {
   duplicate: boolean;
   /** True when an existing stale-version record was re-decoded and replaced. */
   reparsed?: boolean;
+}
+
+/** A user-managed player ID worth flagging when they appear in a match. */
+export interface FavoritePlayerRef {
+  playerId: string;
+  name: string;
+}
+
+export interface FavoritePlayer extends FavoritePlayerRef {
+  createdAt: string;
+  /** Number of stored matches where this player ID appears in the tracked roster. */
+  matches: number;
+  lastSeen: string | null;
+  lastMatchId: string | null;
 }
 
 /** A real player repeatedly found on the opposing side across matches. */

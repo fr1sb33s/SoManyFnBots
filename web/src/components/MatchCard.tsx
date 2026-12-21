@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronRight, Clock3, Monitor, Skull, Trophy } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock3, Monitor, Skull, Star, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCount, formatDuration, formatPlayedAt, platformLabel } from '../lib/format';
 import { PLAYER_KIND_LABEL } from '../lib/labels';
@@ -11,7 +11,7 @@ interface MatchCardProps {
 }
 
 export function MatchCard({ match }: MatchCardProps) {
-  const { result, lobby, playlist, eliminatedBy } = match;
+  const { result, lobby, playlist, eliminatedBy, favoritePlayers } = match;
   const platform = platformLabel(match.owner?.platform ?? match.build.platform);
   const placement = result.placement !== null ? `#${result.placement}` : '—';
   const showEliminator = !result.victory && eliminatedBy != null;
@@ -41,6 +41,17 @@ export function MatchCard({ match }: MatchCardProps) {
             <h3 className="match-title">{playlist.label}</h3>
             {result.victory && <span className="badge badge-win">Victory Royale</span>}
             {lobby.tracked > 0 && lobby.bots === 0 && <span className="badge badge-neutral">No bots flagged</span>}
+            {favoritePlayers && favoritePlayers.length > 0 && (
+              <span
+                className="badge badge-favorite"
+                title={favoritePlayers.map((favorite) => favorite.name).join(', ')}
+              >
+                <Star size={11} aria-hidden="true" />
+                <span className="badge-favorite-text">
+                  {favoritePlayers.length === 1 ? favoritePlayers[0].name : `${favoritePlayers.length} favorites`}
+                </span>
+              </span>
+            )}
           </div>
           <div className="match-meta">
             <CalendarDays size={13} aria-hidden="true" />

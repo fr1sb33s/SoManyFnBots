@@ -3,14 +3,30 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { sortSummaries, summarizeOpponentEncounters, type OpponentEncounter } from './analyze.js';
-import type { MatchDetail, MatchEliminator, MatchPlayer, MatchSummary, OpponentReport } from './types.js';
+import type {
+  FavoritePlayer,
+  FavoritePlayerRef,
+  MatchDetail,
+  MatchEliminator,
+  MatchPlayer,
+  MatchSummary,
+  OpponentReport,
+} from './types.js';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const LEGACY_MIGRATION_KEY = 'legacy_matches_json_migrated';
 
 const SUMMARY_COLUMNS = `
   id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
   playlist_json, build_json, map, lobby_json, result_json, owner_json, eliminated_by_json, stats_json
+`;
+
+const SCHEMA_V4 = `
+CREATE TABLE IF NOT EXISTS favorites (
+  player_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 const SCHEMA_V3 = `
@@ -218,6 +234,8 @@ export class MatchStore {
         if (version < 2) db.exec('ALTER TABLE matches ADD COLUMN upload_version INTEGER NOT NULL DEFAULT 0');
         // v3: persist watched-folder file state for automatic re-imports.
         if (version < 3) db.exec(SCHEMA_V3);
+        // v4: user-managed favorite player IDs to flag in matches.
+        if (version < 4) db.exec(SCHEMA_V4);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       });
       migrate();
@@ -382,10 +400,38 @@ export class MatchStore {
     } as MatchDetail;
   }
 
+  private favoriteRefsByMatch(): Map<string, FavoritePlayerRef[]> {
+    const db = this.requireDb();
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT p.match_id AS matchId, f.player_id AS playerId, f.name AS name
+         FROM match_players p
+         JOIN favorites f ON f.player_id = p.player_id
+         WHERE p.is_bot = 0
+         ORDER BY f.name COLLATE NOCASE, f.player_id`,
+      )
+      .all() as Array<{ matchId: string; playerId: string; name: string }>;
+    const byMatch = new Map<string, FavoritePlayerRef[]>();
+    for (const row of rows) {
+      const refs = byMatch.get(row.matchId) ?? [];
+      refs.push({ playerId: row.playerId, name: row.name });
+      byMatch.set(row.matchId, refs);
+    }
+    return byMatch;
+  }
+
   list(): MatchSummary[] {
     const db = this.requireDb();
     const rows = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM matches`).all() as SummaryRow[];
-    return sortSummaries(rows.map((row) => this.rowToSummary(row)));
+    const hits = this.favoriteRefsByMatch();
+    return sortSummaries(
+      rows.map((row) => {
+        const summary = this.rowToSummary(row);
+        const refs = hits.get(summary.id);
+        if (refs && refs.length > 0) summary.favoritePlayers = refs;
+        return summary;
+      }),
+    );
   }
 
   get(id: string): MatchDetail | undefined {
@@ -396,7 +442,18 @@ export class MatchStore {
       .prepare('SELECT data_json FROM match_players WHERE match_id = ? ORDER BY position')
       .all(id) as Array<{ data_json: string }>;
     const players = playerRows.map((playerRow) => JSON.parse(playerRow.data_json) as MatchPlayer);
-    return this.rowToDetail(row, players);
+    const detail = this.rowToDetail(row, players);
+    const refs = db
+      .prepare(
+        `SELECT DISTINCT f.player_id AS playerId, f.name AS name
+         FROM match_players p
+         JOIN favorites f ON f.player_id = p.player_id
+         WHERE p.match_id = ? AND p.is_bot = 0
+         ORDER BY f.name COLLATE NOCASE, f.player_id`,
+      )
+      .all(id) as FavoritePlayerRef[];
+    if (refs.length > 0) detail.favoritePlayers = refs;
+    return detail;
   }
 
   findByFingerprint(fingerprint: string): MatchDetail | undefined {
@@ -420,7 +477,13 @@ export class MatchStore {
       list.push(JSON.parse(playerRow.data_json) as MatchPlayer);
       byMatch.set(playerRow.match_id, list);
     }
-    return rows.map((row) => this.rowToDetail(row, byMatch.get(row.id) ?? []));
+    const hits = this.favoriteRefsByMatch();
+    return rows.map((row) => {
+      const detail = this.rowToDetail(row, byMatch.get(row.id) ?? []);
+      const refs = hits.get(row.id);
+      if (refs && refs.length > 0) detail.favoritePlayers = refs;
+      return detail;
+    });
   }
 
   /**
@@ -516,6 +579,62 @@ export class MatchStore {
       attempts: state.attempts,
       lastAttemptAt: state.lastAttemptAt,
     });
+  }
+
+  listFavorites(): FavoritePlayer[] {
+    const db = this.requireDb();
+    const favorites = db
+      .prepare('SELECT player_id, name, created_at FROM favorites ORDER BY created_at, player_id')
+      .all() as Array<{ player_id: string; name: string; created_at: string }>;
+    const appearances = db.prepare(
+      `SELECT DISTINCT m.id AS id, m.played_at AS playedAt, m.imported_at AS importedAt
+       FROM match_players p
+       JOIN matches m ON m.id = p.match_id
+       WHERE p.player_id = ? AND p.is_bot = 0
+       ORDER BY COALESCE(m.played_at, m.imported_at) DESC, m.id DESC`,
+    );
+    return favorites.map((row) => {
+      const apps = appearances.all(row.player_id) as Array<{
+        id: string;
+        playedAt: string | null;
+        importedAt: string;
+      }>;
+      const last = apps[0];
+      return {
+        playerId: row.player_id,
+        name: row.name,
+        createdAt: row.created_at,
+        matches: apps.length,
+        lastSeen: last ? (last.playedAt ?? last.importedAt) : null,
+        lastMatchId: last?.id ?? null,
+      };
+    });
+  }
+
+  addFavorite(playerId: string, name: string): { favorite: FavoritePlayer; created: boolean } {
+    const db = this.requireDb();
+    const normalizedId = playerId.trim();
+    const normalizedName = name.trim();
+    if (!normalizedId || !normalizedName) {
+      throw new Error('A player ID and username are required.');
+    }
+    const existing = db.prepare('SELECT created_at FROM favorites WHERE player_id = ?').get(normalizedId) as
+      | { created_at: string }
+      | undefined;
+    const createdAt = existing?.created_at ?? new Date().toISOString();
+    db.prepare(
+      `INSERT INTO favorites (player_id, name, created_at) VALUES (?, ?, ?)
+       ON CONFLICT(player_id) DO UPDATE SET name = excluded.name`,
+    ).run(normalizedId, normalizedName, createdAt);
+    const favorite = this.listFavorites().find((entry) => entry.playerId === normalizedId);
+    if (!favorite) throw new Error('Could not save favorite.');
+    return { favorite, created: !existing };
+  }
+
+  removeFavorite(playerId: string): boolean {
+    const db = this.requireDb();
+    const result = db.prepare('DELETE FROM favorites WHERE player_id = ?').run(playerId);
+    return result.changes > 0;
   }
 
   async add(detail: MatchDetail): Promise<void> {

@@ -1,4 +1,4 @@
-import type { ImportResult, MatchDetail, MatchSummary, OpponentReport } from '../types';
+import type { FavoritePlayer, ImportResult, MatchDetail, MatchSummary, OpponentReport } from '../types';
 
 export class ApiError extends Error {
   constructor(
@@ -55,6 +55,23 @@ export const api = {
 
   async getOpponents(): Promise<OpponentReport> {
     return request<OpponentReport>('/api/opponents');
+  },
+
+  async listFavorites(): Promise<FavoritePlayer[]> {
+    const data = await request<{ favorites: FavoritePlayer[] }>('/api/favorites');
+    return data.favorites;
+  },
+
+  async addFavorite(playerId: string, name: string): Promise<{ favorite: FavoritePlayer; created: boolean }> {
+    return request<{ favorite: FavoritePlayer; created: boolean }>('/api/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId, name }),
+    });
+  },
+
+  async removeFavorite(playerId: string): Promise<void> {
+    await request<{ ok: true }>(`/api/favorites/${encodeURIComponent(playerId)}`, { method: 'DELETE' });
   },
 
   async deleteMatch(id: string): Promise<void> {

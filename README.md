@@ -13,6 +13,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Frequent opponents.** The dashboard surfaces the real players you keep running into across matches, aggregated by player ID and with your teammates and bots excluded.
 - **Who eliminated you.** Every non-victory match card and report names the player who eliminated you, with a real player / Bot / NPC badge and the time of the elimination.
 - **FortniteTracker links.** Real-player names link to their FortniteTracker profile search in a new tab (for example `Agent Virtue` → `https://fortnitetracker.com/profile/search?q=Agent+Virtue`).
+- **Favorites.** Add player IDs you care about (streamers, friends, rivals); the dashboard lists each favorite with its username and seen count, and matching matches are flagged with a star badge, lobby banner and highlighted roster row.
 - **Versioned uploads.** Every stored match records which upload version decoded it (`versions.txt`). Re-uploading a match decoded by an older version reparses it automatically and updates the record, so newly added fields are picked up without deleting it first.
 - **Automatic import.** Mount Fortnite's Demos folder read-only and DropLens polls it on a schedule, importing finished matches automatically while waiting for in-progress recordings to settle — and never touching or deleting source replays.
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
@@ -181,6 +182,15 @@ Click the **Eliminations** tile on a match report to open a list of who the repl
 - **Counts can differ by a finish.** Elimination events and the game's match-stats elimination counter occasionally disagree by one; the panel says so when the list length differs from the tile's reported eliminations.
 - **Older imports.** Matches imported before schema v2 don't contain elimination events; the panel explains that the match needs to be deleted and re-imported to show them.
 
+### Favorites
+
+The dashboard's **Favorites** panel lets you save interesting player IDs (for example popular streamers) with a display username:
+
+- **Stored by player ID, displayed by your username.** Favorites live in the SQLite `favorites` table (`player_id`, `name`, `created_at`). Adding the same ID again updates the username while keeping `created_at`.
+- **Seen stats.** Each favorite shows `Not seen yet` or how many of your stored matches they appeared in (matched against tracked real players in `match_players.player_id`, never usernames) and when they were last seen.
+- **Flags.** If a favorite is in a match, its card gets a star **Favorite** badge, the match report hero shows a favorites-in-lobby banner, and the roster marks that player's row with a **Favorite** badge/highlight.
+- **Live updates.** Adding/removing a favorite refreshes the dashboard/query flags immediately; removing it clears those flags without touching match data.
+
 ### Frequent opponents
 
 The dashboard's **Frequent opponents** panel lists the top five real players you have faced most often:
@@ -221,14 +231,14 @@ Setting `DROPLENS_WATCH_DIR` enables a built-in scheduled poller (no extra conta
 
 ### Storage
 
-- **Library database:** `<data dir>/droplens.db` (SQLite, WAL mode). Tables: `matches` (summary columns + JSON columns for playlist/build/lobby/result/owner/stats/teams/eliminations), `match_players` (one row per tracked player with indexed `player_id`, team and bot flag for fast opponent queries), `watch_files` (watcher state) and `meta` (migration markers). `fingerprint` is unique; deleting a match cascades to its player rows.
-- **Schema migrations:** tracked with `PRAGMA user_version` (currently v3, which added `matches.upload_version` and `watch_files`); an older server refuses to open a newer schema rather than corrupting it.
+- **Library database:** `<data dir>/droplens.db` (SQLite, WAL mode). Tables: `matches` (summary columns + JSON columns for playlist/build/lobby/result/owner/stats/teams/eliminations), `match_players` (one row per tracked player with indexed `player_id`, team and bot flag for fast opponent queries), `favorites` (saved player IDs/usernames), `watch_files` (watcher state) and `meta` (migration markers). `fingerprint` is unique; deleting a match cascades to its player rows.
+- **Schema migrations:** tracked with `PRAGMA user_version` (currently v4, which added `matches.upload_version`, `watch_files` and `favorites`); an older server refuses to open a newer schema rather than corrupting it.
 - **Legacy migration:** on first start, an existing `data/matches.json` (store version 1) is imported once into SQLite, preserving old records exactly (including fields that were absent at the time). The migration marker stops deleted matches from coming back on restart, and `matches.json` is left untouched as a backup. A malformed legacy file stops startup with a clear error instead of being silently ignored.
 - **No replay or snapshot copies are kept yet:** uploaded `.replay` files are still decoded from `uploads/` and deleted; originals stay in Fortnite's Demos folder. New analysis fields can be backfilled for matches imported after the feature that introduced them by re-importing the original replay.
 
 ### Upload versions
 
-- **`versions.txt`** in the repository root holds the current upload/analysis version (a positive integer; currently `2`). It is committed and copied into the Docker image; the server reads it at startup, logs it, and refuses to start if the file is missing or invalid.
+- **`versions.txt`** in the repository root holds the current upload/analysis version (a positive integer; currently `3`). It is committed and copied into the Docker image; the server reads it at startup, logs it, and refuses to start if the file is missing or invalid.
 - **When to bump:** increment the number in `versions.txt` whenever a new field is added to the stored match record or derived from the decoded data. That is separate from the SQLite storage schema version (`PRAGMA user_version`), which tracks table/column migrations.
 - **Recording:** every decoded match stores `uploadVersion` both in the SQLite `matches.upload_version` column and in the match detail/summary API record.
 - **Re-uploading:** if a replay matches an existing fingerprint and the stored `uploadVersion` differs from `versions.txt`, DropLens re-decodes the upload, atomically replaces the existing record (players included) and returns it with `reparsed: true`. Re-uploading a current-version match still returns the duplicate response unchanged. Old records migrated from `matches.json` or schema v1 start at `uploadVersion: 0`, so their first re-upload refreshes them.
@@ -267,6 +277,9 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 | `GET` | `/api/matches` | `{ matches: MatchSummary[] }`, newest played match first |
 | `GET` | `/api/matches/:id` | `{ match: MatchDetail }` — full record including `players`, `teams` and `eliminations` |
 | `GET` | `/api/opponents` | `{ opponents: FrequentOpponent[], analyzedMatches, legacyMatches }` — most frequent real-player opponents across the library |
+| `GET` | `/api/favorites` | `{ favorites: FavoritePlayer[] }` — saved player IDs with seen match count and last-seen match |
+| `POST` | `/api/favorites` | JSON `{ playerId, name }`; adds or updates a favorite (`201`/`200` `{ favorite, created }`) |
+| `DELETE` | `/api/favorites/:playerId` | Remove a favorite (`{ ok: true }`, or `404 FAVORITE_NOT_FOUND`) |
 | `POST` | `/api/matches/import` | `multipart/form-data` with one `.replay` file in the `replay` field |
 | `DELETE` | `/api/matches/:id` | `{ ok: true }` |
 
@@ -279,7 +292,7 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 - `413` `FILE_TOO_LARGE` — over 250 MB
 - `422` `DECODE_FAILED` — the decoder could not read that replay (message is shown in the UI)
 
-`MatchSummary` contains `id`, `uploadVersion`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner`, `eliminatedBy { name, kind, time } | null` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100; real players carry their persistent `playerId`), `teams[]` (teams with at least one tracked player), `eliminations[]` (the replay owner's finished eliminations: `{ time, elapsedMs, victimName, victimKind }` with `victimKind` of `real`, `bot` or `npc`) and `parserLibraryVersion`. `FrequentOpponent` is `{ playerId, name, matches, lastSeen, lastMatchId }`, sorted by most matches first.
+`MatchSummary` contains `id`, `uploadVersion`, `favoritePlayers` (when a favorite ID is in the match), `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner`, `eliminatedBy { name, kind, time } | null` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100; real players carry their persistent `playerId`), `teams[]` (teams with at least one tracked player), `eliminations[]` (the replay owner's finished eliminations: `{ time, elapsedMs, victimName, victimKind }` with `victimKind` of `real`, `bot` or `npc`) and `parserLibraryVersion`. `FrequentOpponent` is `{ playerId, name, matches, lastSeen, lastMatchId }`, sorted by most matches first.
 
 ### Match identity
 
@@ -312,13 +325,13 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 66 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, upload versions + reparse, watcher, SQLite store + legacy migration, dotnet lookup, decode timeout, API
+npm test             # 67 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, favorites, upload versions + reparse, watcher, SQLite store + legacy migration, dotnet lookup, decode timeout, API
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, re-upload reparsing on stale upload versions, upload version file parsing, watcher settling/version changes/error backoff/no source deletion, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, schema migrations, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), favorites (create/update/delete, by-player-ID flags on summaries/details, seen counts), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, re-upload reparsing on stale upload versions, upload version file parsing, watcher settling/version changes/error backoff/no source deletion, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, schema migrations, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
 
-The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
+The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator and favorites), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), favorites (add via dashboard, seen counts, card badge, report hero banner, roster highlight, removal), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
 The container was built and checked with Docker Desktop (Docker Engine 29.10.2) with a host bind mount: `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through `./data`, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 

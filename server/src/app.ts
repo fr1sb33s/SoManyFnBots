@@ -81,6 +81,31 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
     res.json(store.opponentReport());
   });
 
+  app.get('/api/favorites', (_req, res) => {
+    res.json({ favorites: store.listFavorites() });
+  });
+
+  app.post('/api/favorites', (req, res, next) => {
+    const body = req.body as { playerId?: unknown; name?: unknown } | undefined;
+    const playerId = typeof body?.playerId === 'string' ? body.playerId.trim() : '';
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!playerId || !name || playerId.length > 200 || name.length > 120) {
+      next(new HttpError(400, 'BAD_FAVORITE', 'Provide both a player ID (max 200 chars) and a username (max 120 chars).'));
+      return;
+    }
+    const result = store.addFavorite(playerId, name);
+    res.status(result.created ? 201 : 200).json(result);
+  });
+
+  app.delete('/api/favorites/:playerId', (req, res, next) => {
+    const removed = store.removeFavorite(String(req.params.playerId));
+    if (!removed) {
+      next(new HttpError(404, 'FAVORITE_NOT_FOUND', 'That player is not in your favorites.'));
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   app.get('/api/matches/:id', (req, res, next) => {
     const match = store.get(req.params.id);
     if (!match) {

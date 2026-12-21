@@ -17,6 +17,7 @@ import {
   Search,
   ShieldAlert,
   Skull,
+  Star,
   Target,
   Trash2,
   TreePine,
@@ -169,6 +170,8 @@ export function MatchPage() {
   }
 
   const { lobby, owner, stats, result, playlist, build, eliminatedBy } = match;
+  const favoritePlayers = match.favoritePlayers ?? [];
+  const favoriteIds = new Set(favoritePlayers.map((favorite) => favorite.playerId));
   const tracked = lobby.tracked;
   const platform = platformLabel(owner?.platform ?? build.platform);
   const declaredGap = lobby.declaredMaxPlayers !== null && lobby.declaredMaxPlayers !== tracked;
@@ -263,6 +266,18 @@ export function MatchPage() {
             )}
             {match.map ? ` · ${match.map}` : ''}
           </p>
+          {favoritePlayers.length > 0 && (
+            <div className="hero-favorite">
+              <Star size={14} aria-hidden="true" />
+              <span>{favoritePlayers.length === 1 ? 'Favorite in lobby:' : 'Favorites in lobby:'}</span>
+              {favoritePlayers.map((favorite, index) => (
+                <span key={favorite.playerId}>
+                  {index > 0 ? ', ' : ''}
+                  <PlayerLink name={favorite.name} />
+                </span>
+              ))}
+            </div>
+          )}
           {!result.victory && eliminatedBy && (
             <div className="hero-killer">
               <Skull size={15} aria-hidden="true" />
@@ -599,8 +614,13 @@ export function MatchPage() {
                 <tbody>
                   {visiblePlayers.map((player) => {
                     const playerPlatform = platformLabel(player.platform);
+                    const isFavorite =
+                      !player.isBot && player.playerId != null && favoriteIds.has(player.playerId);
+                    const rowClass = [player.isReplayOwner ? 'is-owner' : '', isFavorite ? 'is-favorite' : '']
+                      .filter(Boolean)
+                      .join(' ');
                     return (
-                      <tr key={player.id} className={player.isReplayOwner ? 'is-owner' : undefined}>
+                      <tr key={player.id} className={rowClass || undefined}>
                         <td>
                           <div className="player-cell">
                             <span className={`avatar${player.isBot ? ' avatar--bot' : ''}`} aria-hidden="true">
@@ -614,6 +634,12 @@ export function MatchPage() {
                               <PlayerLink name={player.name} className="player-name" />
                             )}
                             {player.isReplayOwner && <span className="badge badge-accent badge-xs">You</span>}
+                            {isFavorite && (
+                              <span className="badge badge-favorite badge-xs">
+                                <Star size={10} aria-hidden="true" />
+                                Favorite
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>{player.teamIndex !== null ? `Team ${player.teamIndex}` : '—'}</td>

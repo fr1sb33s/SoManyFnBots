@@ -315,4 +315,85 @@ describe('DropLens API', () => {
     ]);
     expect(detail.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', time: '05:00' });
   });
+
+  it('manages favorite player IDs and flags them on match summaries and details', async () => {
+    // Add a favorite before any match exists; it starts unseen.
+    const createdRes = await fetch(`${server.baseUrl}/api/favorites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: 'RIVAL', name: 'Rival Streamer' }),
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as { favorite: any; created: boolean };
+    expect(created.created).toBe(true);
+    expect(created.favorite).toMatchObject({
+      playerId: 'RIVAL',
+      name: 'Rival Streamer',
+      matches: 0,
+      lastSeen: null,
+      lastMatchId: null,
+    });
+
+    // Importing a match containing that player ID flags it in the import summary,
+    // list and detail responses.
+    const importedRes = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm(),
+    });
+    const imported = (await importedRes.json()) as { match: any };
+    expect(imported.match.favoritePlayers).toEqual([{ playerId: 'RIVAL', name: 'Rival Streamer' }]);
+
+    const listRes = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(listRes.matches[0].favoritePlayers).toEqual([{ playerId: 'RIVAL', name: 'Rival Streamer' }]);
+    const detail = (await (await fetch(`${server.baseUrl}/api/matches/${imported.match.id}`)).json()) as {
+      match: any;
+    };
+    expect(detail.match.favoritePlayers).toEqual([{ playerId: 'RIVAL', name: 'Rival Streamer' }]);
+
+    const favoritesRes = await (await fetch(`${server.baseUrl}/api/favorites`)).json();
+    expect(favoritesRes.favorites).toHaveLength(1);
+    expect(favoritesRes.favorites[0]).toMatchObject({
+      playerId: 'RIVAL',
+      name: 'Rival Streamer',
+      matches: 1,
+      lastMatchId: imported.match.id,
+    });
+
+    // Updating an existing favorite keeps createdAt and updates the displayed name.
+    const updatedRes = await fetch(`${server.baseUrl}/api/favorites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: 'RIVAL', name: 'Renamed Streamer' }),
+    });
+    expect(updatedRes.status).toBe(200);
+    const updated = (await updatedRes.json()) as { favorite: any; created: boolean };
+    expect(updated.created).toBe(false);
+    expect(updated.favorite.name).toBe('Renamed Streamer');
+    expect(updated.favorite.createdAt).toBe(created.favorite.createdAt);
+    const updatedList = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(updatedList.matches[0].favoritePlayers).toEqual([{ playerId: 'RIVAL', name: 'Renamed Streamer' }]);
+
+    // Invalid favorites are rejected.
+    const badRes = await fetch(`${server.baseUrl}/api/favorites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: '   ', name: '' }),
+    });
+    expect(badRes.status).toBe(400);
+    expect(await badRes.json()).toMatchObject({ error: { code: 'BAD_FAVORITE' } });
+
+    // Removing a favorite clears the flags and returns 404 on a second delete.
+    const deleted = await fetch(`${server.baseUrl}/api/favorites/RIVAL`, { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+    const clearedList = await (await fetch(`${server.baseUrl}/api/matches`)).json();
+    expect(clearedList.matches[0].favoritePlayers).toBeUndefined();
+    const detailAfter = (await (await fetch(`${server.baseUrl}/api/matches/${imported.match.id}`)).json()) as {
+      match: any;
+    };
+    expect(detailAfter.match.favoritePlayers).toBeUndefined();
+    const missing = await fetch(`${server.baseUrl}/api/favorites/RIVAL`, { method: 'DELETE' });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: 'FAVORITE_NOT_FOUND' } });
+  });
 });
