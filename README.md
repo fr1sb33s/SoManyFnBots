@@ -12,6 +12,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Match reports.** A dedicated page per match: placement / Victory Royale, lobby composition donut with a plain-language breakdown, your stats (eliminations, damage, accuracy, assists, materials, distance…), and a searchable roster split into **Real players** and **Bots** tabs.
 - **Frequent opponents.** The dashboard surfaces the real players you keep running into across matches, aggregated by player ID and with your teammates and bots excluded.
 - **Who eliminated you.** Every non-victory match card and report names the player who eliminated you, with a real player / Bot / NPC badge and the time of the elimination.
+- **FortniteTracker links.** Real-player names link to their FortniteTracker profile search in a new tab (for example `Agent Virtue` → `https://fortnitetracker.com/profile/search?q=Agent+Virtue`).
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
 - **A library that stays yours.** Matches live in a readable JSON file in `data/matches.json`. Search, filter victories or bot-containing lobbies, and delete matches you no longer want.
 - **Polished, responsive UI.** Dark navy panels, lime accent, Figtree typeface, skeleton loaders, empty/error states, and a mobile layout down to 390 px wide.
@@ -174,9 +175,17 @@ Non-victory match cards and match reports show who eliminated the replay owner: 
 - **No player killer.** If no player was credited (environment or missing event), the report says no player eliminator was recorded. Matches imported before this feature don't have the field and show a re-import hint.
 - **Classification.** The killer uses the same real/bot/NPC rules as the lobby; unresolved named bots keep their event name.
 
+### FortniteTracker links
+
+Every real-player name in DropLens links to `https://fortnitetracker.com/profile/search?q=<name>` and opens in a new tab with `rel="noopener noreferrer"`.
+
+- Spaces are encoded as `+`, so **Agent Virtue** links to `https://fortnitetracker.com/profile/search?q=Agent+Virtue`.
+- Linked names include the player who eliminated you, the replay owner, real players in the roster, real victims in the elimination log and frequent opponents on the dashboard.
+- Bots and NPCs are not linked.
+
 ### Data & privacy
 
-- The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests (fonts and icons are bundled). In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
+- The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests on its own (fonts and icons are bundled). Real-player names are plain links to FortniteTracker search pages and only contact that site when you click them. In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
 - Your library is stored in **`data/matches.json`** from source, or in the **`droplens-data`** Docker volume (`/app/data/matches.json`). Both are easy to back up or inspect, and neither is in the image or git.
 - Deleting a match removes it from the library only. Your original `.replay` file is never modified or removed.
 - Temporary uploads live in `data/uploads/` and are deleted after each import attempt.
@@ -253,7 +262,7 @@ bash scripts/fetch-sample-replays.sh   # optional: download public replays into 
 
 The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, persistence and `dotnet` executable discovery.
 
-The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
+The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
 The container was built and checked with Docker Desktop (Docker Engine 29.10.2): `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through the named volume, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 

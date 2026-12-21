@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { FilePath, pathWithBreaks } from '../components/FilePath';
 import { MatchCard } from '../components/MatchCard';
 import { OnboardingCard } from '../components/OnboardingCard';
+import { PlayerLink } from '../components/PlayerLink';
 import { StatCard } from '../components/StatCard';
 import { ErrorState, PageSkeleton } from '../components/States';
 import { api, friendlyError } from '../lib/api';
@@ -181,9 +182,7 @@ export function DashboardPage() {
                           {initials(opponent.name)}
                         </span>
                         <span className="opponent-info">
-                          <span className="opponent-name" title={opponent.name}>
-                            {opponent.name}
-                          </span>
+                          <PlayerLink name={opponent.name} className="opponent-name" />
                           <span className="opponent-last" title={formatPlayedAt(opponent.lastSeen)}>
                             Last seen {formatSeenDate(opponent.lastSeen)}
                           </span>

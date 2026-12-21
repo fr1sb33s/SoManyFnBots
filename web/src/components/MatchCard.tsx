@@ -4,6 +4,7 @@ import { formatCount, formatDuration, formatPlayedAt, platformLabel } from '../l
 import { PLAYER_KIND_LABEL } from '../lib/labels';
 import type { MatchSummary } from '../types';
 import { LobbyBar } from './LobbyBar';
+import { PlayerLink } from './PlayerLink';
 
 interface MatchCardProps {
   match: MatchSummary;
@@ -16,15 +17,16 @@ export function MatchCard({ match }: MatchCardProps) {
   const showEliminator = !result.victory && eliminatedBy != null;
 
   return (
-    <Link
-      to={`/matches/${match.id}`}
-      className={`match-card${result.victory ? ' match-card--win' : ''}`}
-      aria-label={`${result.victory ? 'Victory Royale. ' : ''}${playlist.label}. ${formatCount(
-        lobby.realPlayers,
-      )} real players and ${formatCount(lobby.bots)} bots.${
-        showEliminator && eliminatedBy ? ` Eliminated by ${eliminatedBy.name}.` : ''
-      } Open match report.`}
-    >
+    <article className={`match-card${result.victory ? ' match-card--win' : ''}`}>
+      <Link
+        to={`/matches/${match.id}`}
+        className="match-card-overlay"
+        aria-label={`${result.victory ? 'Victory Royale. ' : ''}${playlist.label}. ${formatCount(
+          lobby.realPlayers,
+        )} real players and ${formatCount(lobby.bots)} bots.${
+          showEliminator && eliminatedBy ? ` Eliminated by ${eliminatedBy.name}.` : ''
+        } Open match report.`}
+      />
       <div className="match-rank">
         <span className="match-rank-label">Placement</span>
         <span className="match-rank-value">
@@ -58,7 +60,11 @@ export function MatchCard({ match }: MatchCardProps) {
             <div className="match-killer">
               <Skull size={13} aria-hidden="true" />
               <span>Eliminated by</span>
-              <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              {eliminatedBy.kind === 'real' ? (
+                <PlayerLink name={eliminatedBy.name} />
+              ) : (
+                <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              )}
               <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
                 {PLAYER_KIND_LABEL[eliminatedBy.kind]}
               </span>
@@ -76,6 +82,6 @@ export function MatchCard({ match }: MatchCardProps) {
         </div>
         <ChevronRight className="match-chevron" size={20} aria-hidden="true" />
       </div>
-    </Link>
+    </article>
   );
 }

@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { LobbyDonut } from '../components/LobbyDonut';
+import { PlayerLink } from '../components/PlayerLink';
 import { PageSkeleton } from '../components/States';
 import { ApiError, api, friendlyError } from '../lib/api';
 import { PLAYER_KIND_LABEL } from '../lib/labels';
@@ -254,14 +255,23 @@ export function MatchPage() {
           </h1>
           <p className="page-sub">
             {playlist.label}
-            {owner ? ` · ${owner.name}` : ''}
+            {owner && (
+              <>
+                {' · '}
+                <PlayerLink name={owner.name} />
+              </>
+            )}
             {match.map ? ` · ${match.map}` : ''}
           </p>
           {!result.victory && eliminatedBy && (
             <div className="hero-killer">
               <Skull size={15} aria-hidden="true" />
               <span>Eliminated by</span>
-              <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              {eliminatedBy.kind === 'real' ? (
+                <PlayerLink name={eliminatedBy.name} showIcon />
+              ) : (
+                <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              )}
               <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
                 {PLAYER_KIND_LABEL[eliminatedBy.kind]}
               </span>
@@ -380,7 +390,7 @@ export function MatchPage() {
           <div className="panel-head">
             <div>
               <p className="eyebrow">Your match</p>
-              <h2 id="stats-heading">{owner ? owner.name : 'Performance'}</h2>
+              <h2 id="stats-heading">{owner ? <PlayerLink name={owner.name} /> : 'Performance'}</h2>
             </div>
             {owner && <span className="badge badge-accent">Replay owner</span>}
           </div>
@@ -492,7 +502,11 @@ export function MatchPage() {
                         )}
                       </span>
                       <span className="elim-victim" title={elimination.victimName}>
-                        {elimination.victimName}
+                        {elimination.victimKind === 'real' ? (
+                          <PlayerLink name={elimination.victimName} />
+                        ) : (
+                          elimination.victimName
+                        )}
                       </span>
                       <span className={`role-badge role-badge--${elimination.victimKind}`}>
                         {PLAYER_KIND_LABEL[elimination.victimKind]}
@@ -592,9 +606,13 @@ export function MatchPage() {
                             <span className={`avatar${player.isBot ? ' avatar--bot' : ''}`} aria-hidden="true">
                               {player.isBot ? <Bot size={15} /> : initials(player.name)}
                             </span>
-                            <span className="player-name" title={player.name}>
-                              {player.name}
-                            </span>
+                            {player.isBot ? (
+                              <span className="player-name" title={player.name}>
+                                {player.name}
+                              </span>
+                            ) : (
+                              <PlayerLink name={player.name} className="player-name" />
+                            )}
                             {player.isReplayOwner && <span className="badge badge-accent badge-xs">You</span>}
                           </div>
                         </td>

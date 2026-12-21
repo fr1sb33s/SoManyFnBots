@@ -852,6 +852,7 @@ h2 {
 }
 
 .opponent-name {
+  display: block;
   overflow: hidden;
   color: var(--text);
   font-size: 13px;
@@ -1039,6 +1040,36 @@ h2 {
     box-shadow 0.18s ease;
 }
 
+.player-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(148, 178, 214, 0.35);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  transition:
+    color 0.16s ease,
+    text-decoration-color 0.16s ease;
+}
+
+.player-link:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
+.player-link svg {
+  display: inline-block;
+  flex: none;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+
+.match-card-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
 .match-card:hover {
   border-color: rgba(200, 255, 62, 0.3);
   background: linear-gradient(180deg, rgba(23, 36, 53, 0.9), rgba(12, 21, 33, 0.9));
@@ -1158,13 +1189,19 @@ h2 {
   color: var(--danger);
 }
 
-.match-killer strong {
+.match-killer strong,
+.match-killer .player-link {
   max-width: 100%;
   overflow: hidden;
   color: var(--text);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.match-killer .player-link {
+  position: relative;
+  z-index: 2;
 }
 
 .match-killer .role-badge {
@@ -1662,10 +1699,15 @@ h2 {
   color: var(--danger);
 }
 
-.hero-killer strong {
+.hero-killer strong,
+.hero-killer .player-link {
   color: var(--text);
   font-weight: 750;
   overflow-wrap: anywhere;
+}
+
+.hero-killer .player-link svg {
+  color: var(--muted);
 }
 
 .hero-killer .role-badge {
