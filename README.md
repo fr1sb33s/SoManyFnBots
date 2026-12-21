@@ -64,18 +64,6 @@ docker run -d --name so-many-fn-bots \
   so-many-fn-bots
 ```
 
-**Upgrading from the old `droplens-data` volume:** stop the old container, copy the volume contents into `./data` once, then start with the new Compose file. The old `matches.json` (or SQLite database) is picked up automatically:
-
-```bash
-docker inspect so-many-fn-bots --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}'  # while the old container exists
-docker compose down
-mkdir -p data
-docker run --rm -v droplens_droplens-data:/from -v "$PWD/data":/to alpine sh -c 'cp -a /from/. /to/'
-docker compose up -d --build
-```
-
-If the old container is already gone, find the volume name with `docker volume ls | grep droplens`.
-
 What's in the image:
 
 - **Multi-stage build** — `mcr.microsoft.com/dotnet/sdk:10.0` compiles and publishes the C# decoder; `node:22-bookworm-slim` builds the server and web app; the runtime stage is `node:22-bookworm-slim` plus the **.NET 10 runtime** (installed with `dotnet-install.sh`; no SDK or build tools left behind), production-only `node_modules`, the compiled server, built web app and published decoder.
@@ -264,8 +252,6 @@ Setting `SMFB_WATCH_DIR` enables a built-in scheduled poller (no extra container
 | `SMFB_WATCH_INTERVAL_MS` | `60000` | How often the watcher scans `SMFB_WATCH_DIR` |
 | `SMFB_WATCH_SETTLE_MS` | `30000` | A replay must be unchanged for this long before the watcher imports it (avoids in-progress games) |
 | `DOTNET_ROOT` | — | Install root checked during `dotnet` lookup when set (`~/.dotnet` and system folders are checked even without it) |
-
-Legacy `DROPLENS_*` environment variable names are still accepted as fallbacks for the `SMFB_*` equivalents, and an existing `data/droplens.db` is renamed to `data/so-many-fn-bots.db` automatically on startup.
 
 The Docker image already sets `NODE_ENV=production`, `PORT=8787`, `HOST=0.0.0.0`, `SMFB_DATA_DIR=/app/data` and `DOTNET_ROOT=/usr/share/dotnet`. If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
 
