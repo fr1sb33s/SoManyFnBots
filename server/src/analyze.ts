@@ -6,6 +6,7 @@ import type {
   LobbyBreakdown,
   MatchDetail,
   MatchElimination,
+  MatchEliminator,
   MatchPlayer,
   MatchSummary,
   MatchTeam,
@@ -118,21 +119,14 @@ function normalizeIdentity(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-/**
- * Picks the replay owner's eliminations out of the decoder's raw elimination
- * events. Knocks (knocked=true) are skipped, as are self-eliminations, and the
- * victim is resolved against the full raw player list so bots, NPCs and players
- * outside the tracked roster keep their proper names and classification.
- */
-function resolveOwnerEliminations(
-  rawEliminations: RawElimination[],
-  players: RawPlayer[],
-  owner: RawPlayer | null,
-): MatchElimination[] {
-  if (!owner) return [];
+interface IdentityLookup {
+  byIdentity: Map<string, RawPlayer>;
+  ownerKeys: Set<string>;
+}
 
+function buildIdentityLookup(players: RawPlayer[], owner: RawPlayer | null): IdentityLookup {
   const byIdentity = new Map<string, RawPlayer>();
-  // Prefer unique identifiers over display names when resolving a victim.
+  // Prefer unique identifiers over display names when resolving a participant.
   for (const player of players) {
     for (const key of [player.playerId, player.botId]) {
       const normalized = normalizeIdentity(key);
@@ -147,42 +141,73 @@ function resolveOwnerEliminations(
   }
 
   const ownerKeys = new Set<string>();
-  for (const key of [owner.playerId, owner.botId, owner.name, owner.customNameOverride]) {
-    const normalized = normalizeIdentity(key);
-    if (normalized) ownerKeys.add(normalized);
+  if (owner) {
+    for (const key of [owner.playerId, owner.botId, owner.name, owner.customNameOverride]) {
+      const normalized = normalizeIdentity(key);
+      if (normalized) ownerKeys.add(normalized);
+    }
   }
+
+  return { byIdentity, ownerKeys };
+}
+
+function resolveParticipant(
+  rawId: string | null | undefined,
+  rawType: string | null | undefined,
+  rawIsBot: boolean | null | undefined,
+  mapped: RawPlayer | null,
+): { name: string; kind: EliminationVictimKind } {
+  if (mapped) {
+    return { name: playerName(mapped), kind: participantKind(mapped) };
+  }
+
+  const id = rawId?.trim() ?? '';
+  const type = rawType?.trim().toUpperCase() ?? '';
+  const kind: EliminationVictimKind = rawIsBot || type === 'BOT' || type === 'NAMED_BOT' ? 'bot' : 'real';
+
+  let name: string;
+  if (type === 'NAMED_BOT' && id && id.toUpperCase() !== 'BOT') {
+    name = id;
+  } else if (kind === 'bot') {
+    name = 'Unnamed bot';
+  } else {
+    name = 'Unknown player';
+  }
+  return { name, kind };
+}
+
+/**
+ * Picks the replay owner's eliminations out of the decoder's raw elimination
+ * events. Knocks (knocked=true) are skipped, as are self-eliminations, and the
+ * victim is resolved against the full raw player list so bots, NPCs and players
+ * outside the tracked roster keep their proper names and classification.
+ */
+function resolveOwnerEliminations(
+  rawEliminations: RawElimination[],
+  lookup: IdentityLookup,
+  owner: RawPlayer | null,
+): MatchElimination[] {
+  if (!owner) return [];
 
   const resolved: MatchElimination[] = [];
   for (const elimination of rawEliminations) {
     if (elimination.knocked === true) continue;
 
     const eliminatorKey = normalizeIdentity(elimination.eliminatorId);
-    if (!eliminatorKey || !ownerKeys.has(eliminatorKey)) continue;
+    if (!eliminatorKey || !lookup.ownerKeys.has(eliminatorKey)) continue;
 
-    const victimId = elimination.eliminatedId?.trim() ?? '';
-    const victimKey = normalizeIdentity(victimId);
+    const victimKey = normalizeIdentity(elimination.eliminatedId);
     if (victimKey && victimKey === eliminatorKey) continue;
 
-    const mapped = victimKey ? (byIdentity.get(victimKey) ?? null) : null;
+    const mapped = victimKey ? (lookup.byIdentity.get(victimKey) ?? null) : null;
     if (mapped === owner) continue;
 
-    const eliminatedType = elimination.eliminatedType?.trim().toUpperCase() ?? '';
-    const victimKind: EliminationVictimKind = mapped
-      ? participantKind(mapped)
-      : elimination.eliminatedIsBot || eliminatedType === 'BOT' || eliminatedType === 'NAMED_BOT'
-        ? 'bot'
-        : 'real';
-
-    let victimName: string;
-    if (mapped) {
-      victimName = playerName(mapped);
-    } else if (eliminatedType === 'NAMED_BOT' && victimId && victimId.toUpperCase() !== 'BOT') {
-      victimName = victimId;
-    } else if (victimKind === 'bot') {
-      victimName = 'Unnamed bot';
-    } else {
-      victimName = 'Unknown player';
-    }
+    const { name: victimName, kind: victimKind } = resolveParticipant(
+      elimination.eliminatedId,
+      elimination.eliminatedType,
+      elimination.eliminatedIsBot,
+      mapped,
+    );
 
     const rawTime = elimination.time?.trim();
     const elapsedMs =
@@ -199,6 +224,45 @@ function resolveOwnerEliminations(
   }
 
   return resolved;
+}
+
+/**
+ * Finds who eliminated the replay owner. Events are in playback order, so the
+ * last finished (knocked=false) elimination with the owner as victim wins —
+ * this covers players who were knocked, rebooted and eliminated again later.
+ * Self-eliminations (storm, fall, disconnect) return null.
+ */
+function resolveOwnerEliminatedBy(
+  rawEliminations: RawElimination[],
+  lookup: IdentityLookup,
+  owner: RawPlayer | null,
+): MatchEliminator | null {
+  if (!owner) return null;
+
+  let result: MatchEliminator | null = null;
+  for (const elimination of rawEliminations) {
+    if (elimination.knocked === true) continue;
+
+    const victimKey = normalizeIdentity(elimination.eliminatedId);
+    if (!victimKey || !lookup.ownerKeys.has(victimKey)) continue;
+
+    const eliminatorKey = normalizeIdentity(elimination.eliminatorId);
+    if (!eliminatorKey || eliminatorKey === victimKey) continue;
+
+    const mappedKiller = lookup.byIdentity.get(eliminatorKey) ?? null;
+    if (mappedKiller === owner) continue;
+
+    const { name, kind } = resolveParticipant(
+      elimination.eliminatorId,
+      elimination.eliminatorType,
+      elimination.eliminatorIsBot,
+      mappedKiller,
+    );
+    const rawTime = elimination.time?.trim();
+    result = { name, kind, time: rawTime ? rawTime : null };
+  }
+
+  return result;
 }
 
 function compareNullableNumberAsc(a: number | null, b: number | null): number {
@@ -282,11 +346,10 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     if (team.teamIndex !== null && team.teamIndex !== undefined) teamMap.set(team.teamIndex, team);
   }
 
-  const ownerEliminations = resolveOwnerEliminations(
-    Array.isArray(payload.eliminations) ? payload.eliminations : [],
-    players,
-    ownerRaw,
-  );
+  const rawEliminations = Array.isArray(payload.eliminations) ? payload.eliminations : [];
+  const identityLookup = buildIdentityLookup(players, ownerRaw);
+  const ownerEliminations = resolveOwnerEliminations(rawEliminations, identityLookup, ownerRaw);
+  const eliminatedBy = resolveOwnerEliminatedBy(rawEliminations, identityLookup, ownerRaw);
 
   const ownerTeam = ownerRaw?.teamIndex != null ? teamMap.get(ownerRaw.teamIndex) : undefined;
   const ownerPlacement = ownerRaw ? (ownerRaw.placement ?? ownerTeam?.placement ?? null) : null;
@@ -404,6 +467,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
       victory: placement === 1,
     },
     owner,
+    eliminatedBy,
     stats,
     players: matchPlayers,
     teams: matchTeams,

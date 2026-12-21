@@ -240,20 +240,23 @@ describe('DropLens API', () => {
     expect(report.opponents.some((o) => o.playerId === 'MATE' || o.playerId === 'OWNER' || o.playerId === 'bot-1')).toBe(false);
   });
 
-  it('returns owner eliminations on the match detail but not in summaries', async () => {
+  it('returns owner eliminations on the match detail and eliminatedBy on summaries', async () => {
     decoder.payload = makeRawPayload({
       eliminations: [
         makeElimination({ time: '01:41', eliminatedId: 'RIVAL' }),
         makeElimination({ time: '02:53', knocked: true, eliminatedId: 'bot-1' }),
+        makeElimination({ time: '05:00', eliminatorId: 'RIVAL', eliminatedId: 'OWNER' }),
       ],
     });
     const response = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     const result = (await response.json()) as { match: any };
     expect(result.match.eliminations).toBeUndefined();
+    expect(result.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', time: '05:00' });
 
     const detail = (await (await fetch(`${server.baseUrl}/api/matches/${result.match.id}`)).json()) as { match: any };
     expect(detail.match.eliminations).toEqual([
       { time: '01:41', elapsedMs: 90_000, victimName: 'Rival', victimKind: 'real' },
     ]);
+    expect(detail.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', time: '05:00' });
   });
 });

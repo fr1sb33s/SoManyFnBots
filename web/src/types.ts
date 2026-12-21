@@ -73,6 +73,8 @@ export interface MatchSummary {
   lobby: LobbyBreakdown;
   result: MatchResult;
   owner: OwnerSummary | null;
+  /** Missing on matches imported before eliminator tracking. */
+  eliminatedBy?: MatchEliminator | null;
   stats: RawStats | null;
 }
 
@@ -109,6 +111,12 @@ export interface MatchElimination {
   elapsedMs: number | null;
   victimName: string;
   victimKind: EliminationVictimKind;
+}
+
+export interface MatchEliminator {
+  name: string;
+  kind: EliminationVictimKind;
+  time: string | null;
 }
 
 export interface MatchDetail extends MatchSummary {

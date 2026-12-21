@@ -1,6 +1,7 @@
-import { CalendarDays, ChevronRight, Clock3, Monitor, Trophy } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock3, Monitor, Skull, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCount, formatDuration, formatPlayedAt, platformLabel } from '../lib/format';
+import { PLAYER_KIND_LABEL } from '../lib/labels';
 import type { MatchSummary } from '../types';
 import { LobbyBar } from './LobbyBar';
 
@@ -9,9 +10,10 @@ interface MatchCardProps {
 }
 
 export function MatchCard({ match }: MatchCardProps) {
-  const { result, lobby, playlist } = match;
+  const { result, lobby, playlist, eliminatedBy } = match;
   const platform = platformLabel(match.owner?.platform ?? match.build.platform);
   const placement = result.placement !== null ? `#${result.placement}` : '—';
+  const showEliminator = !result.victory && eliminatedBy != null;
 
   return (
     <Link
@@ -19,7 +21,9 @@ export function MatchCard({ match }: MatchCardProps) {
       className={`match-card${result.victory ? ' match-card--win' : ''}`}
       aria-label={`${result.victory ? 'Victory Royale. ' : ''}${playlist.label}. ${formatCount(
         lobby.realPlayers,
-      )} real players and ${formatCount(lobby.bots)} bots. Open match report.`}
+      )} real players and ${formatCount(lobby.bots)} bots.${
+        showEliminator && eliminatedBy ? ` Eliminated by ${eliminatedBy.name}.` : ''
+      } Open match report.`}
     >
       <div className="match-rank">
         <span className="match-rank-label">Placement</span>
@@ -50,6 +54,17 @@ export function MatchCard({ match }: MatchCardProps) {
               </>
             )}
           </div>
+          {showEliminator && eliminatedBy && (
+            <div className="match-killer">
+              <Skull size={13} aria-hidden="true" />
+              <span>Eliminated by</span>
+              <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
+                {PLAYER_KIND_LABEL[eliminatedBy.kind]}
+              </span>
+              {eliminatedBy.time && <span className="match-killer-time">at {eliminatedBy.time}</span>}
+            </div>
+          )}
         </div>
         <LobbyBar real={lobby.realPlayers} bots={lobby.bots} />
       </div>

@@ -176,6 +176,8 @@ export interface MatchSummary {
   lobby: LobbyBreakdown;
   result: MatchResult;
   owner: OwnerSummary | null;
+  /** Who eliminated the replay owner in their final death; null when no player killer was recorded. */
+  eliminatedBy: MatchEliminator | null;
   stats: RawStats | null;
 }
 
@@ -215,6 +217,14 @@ export interface MatchElimination {
   victimName: string;
   /** Uses the same real/bot/NPC classification as the lobby breakdown. */
   victimKind: EliminationVictimKind;
+}
+
+export interface MatchEliminator {
+  name: string;
+  /** Uses the same real/bot/NPC classification as the lobby breakdown. */
+  kind: EliminationVictimKind;
+  /** Formatted event time of the elimination, e.g. "16:25". */
+  time: string | null;
 }
 
 export interface MatchDetail extends MatchSummary {

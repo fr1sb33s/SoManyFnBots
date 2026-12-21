@@ -16,6 +16,7 @@ import {
   Route as RouteIcon,
   Search,
   ShieldAlert,
+  Skull,
   Target,
   Trash2,
   TreePine,
@@ -26,6 +27,7 @@ import {
 import { LobbyDonut } from '../components/LobbyDonut';
 import { PageSkeleton } from '../components/States';
 import { ApiError, api, friendlyError } from '../lib/api';
+import { PLAYER_KIND_LABEL } from '../lib/labels';
 import { useMatches } from '../lib/MatchesContext';
 import { useTitle } from '../lib/useTitle';
 import {
@@ -37,15 +39,9 @@ import {
   initials,
   platformLabel,
 } from '../lib/format';
-import type { EliminationVictimKind, MatchDetail } from '../types';
+import type { MatchDetail } from '../types';
 
 type RosterTab = 'real' | 'bots';
-
-const ELIMINATION_KIND_LABEL: Record<EliminationVictimKind, string> = {
-  real: 'Real player',
-  bot: 'Bot',
-  npc: 'NPC',
-};
 
 function shareLabel(part: number, whole: number): string {
   if (whole <= 0) return '—';
@@ -171,7 +167,7 @@ export function MatchPage() {
     );
   }
 
-  const { lobby, owner, stats, result, playlist, build } = match;
+  const { lobby, owner, stats, result, playlist, build, eliminatedBy } = match;
   const tracked = lobby.tracked;
   const platform = platformLabel(owner?.platform ?? build.platform);
   const declaredGap = lobby.declaredMaxPlayers !== null && lobby.declaredMaxPlayers !== tracked;
@@ -261,6 +257,27 @@ export function MatchPage() {
             {owner ? ` · ${owner.name}` : ''}
             {match.map ? ` · ${match.map}` : ''}
           </p>
+          {!result.victory && eliminatedBy && (
+            <div className="hero-killer">
+              <Skull size={15} aria-hidden="true" />
+              <span>Eliminated by</span>
+              <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
+              <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
+                {PLAYER_KIND_LABEL[eliminatedBy.kind]}
+              </span>
+              {eliminatedBy.time && <span className="hero-killer-time">at {eliminatedBy.time}</span>}
+            </div>
+          )}
+          {!result.victory && result.placement !== null && !eliminatedBy && (
+            <div className="hero-killer hero-killer--unknown">
+              <Skull size={15} aria-hidden="true" />
+              <span>
+                {eliminatedBy === undefined
+                  ? 'Eliminator not recorded — re-import this match to see who eliminated you.'
+                  : 'No player eliminator recorded for this match.'}
+              </span>
+            </div>
+          )}
           <div className="hero-meta">
             <span className="meta-pill">
               <Clock3 size={13} aria-hidden="true" />
@@ -478,7 +495,7 @@ export function MatchPage() {
                         {elimination.victimName}
                       </span>
                       <span className={`role-badge role-badge--${elimination.victimKind}`}>
-                        {ELIMINATION_KIND_LABEL[elimination.victimKind]}
+                        {PLAYER_KIND_LABEL[elimination.victimKind]}
                       </span>
                     </li>
                   ))}

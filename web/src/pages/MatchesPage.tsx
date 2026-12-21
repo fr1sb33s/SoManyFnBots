@@ -23,6 +23,7 @@ function matchesQuery(match: MatchSummary, query: string): boolean {
     match.playlist.raw ?? '',
     match.map ?? '',
     match.owner?.name ?? '',
+    match.eliminatedBy?.name ?? '',
     match.sourceFile,
     formatPlayedAt(match.playedAt),
   ];

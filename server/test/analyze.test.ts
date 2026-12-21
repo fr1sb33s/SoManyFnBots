@@ -164,6 +164,7 @@ describe('buildMatch', () => {
     expect(summary).not.toHaveProperty('players');
     expect(summary).not.toHaveProperty('teams');
     expect(summary).not.toHaveProperty('eliminations');
+    expect(summary.eliminatedBy).toBeNull();
     expect(summary.lobby.bots).toBe(2);
   });
 });
@@ -392,6 +393,87 @@ describe('owner eliminations', () => {
   });
 });
 
+
+
+describe('eliminatedBy', () => {
+  const owner = () =>
+    makePlayer({
+      index: 1,
+      playerId: 'OWNER-ID',
+      epicId: 'OWNER-ID',
+      name: 'Me',
+      isReplayOwner: true,
+      teamIndex: 3,
+    });
+
+  it('finds who eliminated the owner, using the last finished death and resolving real/bot/NPC killers', () => {
+    const payload = makeRawPayload({
+      players: [
+        owner(),
+        makePlayer({ index: 2, playerId: 'KILLER-ID', epicId: 'KILLER-ID', name: 'Killer', teamIndex: 7 }),
+        makePlayer({ index: 3, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Bob', isBot: true, teamIndex: 8 }),
+        makePlayer({ index: 4, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2 }),
+        makePlayer({ index: 5, playerId: 'OTHER-ID', epicId: 'OTHER-ID', name: 'Other', teamIndex: 9 }),
+      ],
+      eliminations: [
+        // A knock is not an elimination.
+        makeElimination({ time: '04:59', knocked: true, eliminatorId: 'KILLER-ID', eliminatedId: 'OWNER-ID' }),
+        // First death (before a reboot).
+        makeElimination({ time: '05:00', eliminatorId: 'KILLER-ID', eliminatedId: 'OWNER-ID' }),
+        // Someone else's elimination must not interfere.
+        makeElimination({ time: '06:00', eliminatorId: 'KILLER-ID', eliminatedId: 'OTHER-ID' }),
+        // Final death, by a bot, later in the replay.
+        makeElimination({ time: '12:34', eliminatorId: 'bot-1', eliminatorIsBot: true, eliminatedId: 'OWNER-ID' }),
+        // A trailing self-elimination record must not replace the player killer.
+        makeElimination({ time: '13:00', eliminatorId: 'OWNER-ID', eliminatedId: 'OWNER-ID' }),
+      ],
+    });
+
+    const match = buildMatch(payload, meta);
+    expect(match.eliminatedBy).toEqual({ name: 'Bot Bob', kind: 'bot', time: '12:34' });
+  });
+
+  it('resolves an NPC killer by name and falls back gracefully when no player killer exists', () => {
+    const npcKill = buildMatch(
+      makeRawPayload({
+        players: [
+          owner(),
+          makePlayer({ index: 2, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2 }),
+        ],
+        eliminations: [
+          makeElimination({ time: '03:00', eliminatorId: 'Guard', eliminatorType: 'NAMED_BOT', eliminatorIsBot: true, eliminatedId: 'OWNER-ID' }),
+        ],
+      }),
+      meta,
+    );
+    expect(npcKill.eliminatedBy).toEqual({ name: 'Guard', kind: 'npc', time: '03:00' });
+
+    const selfOnly = buildMatch(
+      makeRawPayload({
+        players: [owner()],
+        eliminations: [makeElimination({ time: '02:00', eliminatorId: 'OWNER-ID', eliminatedId: 'OWNER-ID' })],
+      }),
+      meta,
+    );
+    expect(selfOnly.eliminatedBy).toBeNull();
+
+    const noEvents = buildMatch(makeRawPayload({ players: [owner()] }), meta);
+    expect(noEvents.eliminatedBy).toBeNull();
+  });
+
+  it('keeps an unresolved named-bot killer readable', () => {
+    const match = buildMatch(
+      makeRawPayload({
+        players: [owner()],
+        eliminations: [
+          makeElimination({ time: '08:00', eliminatorId: 'Ghost', eliminatorType: 'NAMED_BOT', eliminatorIsBot: true, eliminatedId: 'OWNER-ID' }),
+        ],
+      }),
+      meta,
+    );
+    expect(match.eliminatedBy).toEqual({ name: 'Ghost', kind: 'bot', time: '08:00' });
+  });
+});
 
 describe('summarizeOpponents', () => {
   const baseReplay = makeRawPayload().replay;
