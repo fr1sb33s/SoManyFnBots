@@ -44,7 +44,12 @@ docker compose down               # stop DropLens (your library stays in ./data)
 
 Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your library lives in **`./data/droplens.db`** on the host, bind-mounted to `/app/data` inside the container. Because it is an ordinary host folder, it survives rebuilds, `docker compose down`, and even `docker compose down -v`. Delete `./data/` yourself if you ever want to erase it.
 
-`compose.yaml` also bind-mounts `FORTNITE_DEMOS_DIR` (from `.env`) read-only at `/watch` and starts the automatic importer. On Windows use forward slashes, e.g. `FORTNITE_DEMOS_DIR=C:/Users/YourName/AppData/Local/FortniteGame/Saved/Demos`. If `.env` is missing, the watcher simply scans an empty `./data/demos` folder.
+`compose.yaml` also bind-mounts `FORTNITE_DEMOS_DIR` (from `.env`) read-only at `/watch` and starts the automatic importer. Use the path format your Docker engine understands:
+
+- **Docker running inside WSL / Linux:** `FORTNITE_DEMOS_DIR=/mnt/c/Users/YourName/AppData/Local/FortniteGame/Saved/Demos` (a Windows `C:/...` path is rejected by a Linux Docker daemon with `invalid volume specification`).
+- **Docker Desktop invoked from Windows PowerShell:** `FORTNITE_DEMOS_DIR=C:/Users/YourName/AppData/Local/FortniteGame/Saved/Demos`.
+
+If `.env` is missing, the watcher simply scans an empty `./data/demos` folder.
 
 The folder (not a single file) is mounted because SQLite keeps `-wal`/`-shm` sidecar files next to `droplens.db`. On Linux, if the container cannot write to `./data`, make sure it is owned by UID 1000 (the image runs as the `node` user): `chown -R 1000:1000 data`.
 
