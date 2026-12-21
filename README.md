@@ -217,6 +217,7 @@ Setting `DROPLENS_WATCH_DIR` enables a built-in scheduled poller (no extra conta
 - **State in SQLite.** Processed file paths, size, mtime, match ID, upload version, attempts and last error are stored in the `watch_files` table (schema v3). Unchanged files already imported at the current upload version are skipped without decoding again.
 - **Re-imports.** If a file changes, or `versions.txt` is bumped, the file is decoded again and the stale-version reparse rule refreshes the match. Deleting a match in the UI does not delete its replay or make the watcher re-add an unchanged file.
 - **Failures.** Partial/corrupt files and transient decode errors are recorded and retried with exponential backoff (starting at one scan interval, capped at one hour); a changed file resets the backoff. One bad file never blocks the rest of the folder.
+- **Scan logs.** Every scan logs a summary by default, even when nothing changed or the folder is empty, e.g. `[watch] Scan: 12 replay files — 1 imported, 1 waiting for writes to settle, 10 unchanged`, alongside per-file import/reparse/error lines.
 
 ### Storage
 

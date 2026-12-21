@@ -9,6 +9,17 @@ export interface WatchLogger {
   warn(message: string): void;
 }
 
+interface ScanStats {
+  files: number;
+  imported: number;
+  reparsed: number;
+  duplicates: number;
+  unchanged: number;
+  waiting: number;
+  retrying: number;
+  failed: number;
+}
+
 export interface ReplayWatcherOptions {
   /** Directory containing completed .replay files (usually a read-only mount). */
   watchDir: string;
@@ -118,27 +129,60 @@ export class ReplayWatcher {
       .map((entry) => entry.name)
       .sort();
 
+    const stats: ScanStats = {
+      files: files.length,
+      imported: 0,
+      reparsed: 0,
+      duplicates: 0,
+      unchanged: 0,
+      waiting: 0,
+      retrying: 0,
+      failed: 0,
+    };
+
     for (const fileName of files) {
       if (this.stopped) return;
-      await this.considerFile(path.join(this.watchDir, fileName), fileName);
+      await this.considerFile(path.join(this.watchDir, fileName), fileName, stats);
     }
+
+    this.logger.log(this.formatScan(stats));
   }
 
-  private async considerFile(filePath: string, fileName: string): Promise<void> {
+  private formatScan(stats: ScanStats): string {
+    const filesLabel = `${stats.files} replay ${stats.files === 1 ? 'file' : 'files'}`;
+    const parts: string[] = [];
+    if (stats.imported > 0) parts.push(`${stats.imported} imported`);
+    if (stats.reparsed > 0) parts.push(`${stats.reparsed} reparsed`);
+    if (stats.duplicates > 0) parts.push(`${stats.duplicates} already known`);
+    if (stats.unchanged > 0) parts.push(`${stats.unchanged} unchanged`);
+    if (stats.waiting > 0) parts.push(`${stats.waiting} waiting for writes to settle`);
+    if (stats.retrying > 0) parts.push(`${stats.retrying} waiting to retry`);
+    if (stats.failed > 0) parts.push(`${stats.failed} failed`);
+    return `[watch] Scan: ${filesLabel} — ${parts.length > 0 ? parts.join(', ') : 'nothing to do'}`;
+  }
+
+  private async considerFile(filePath: string, fileName: string, stats: ScanStats): Promise<void> {
     let info;
     try {
       info = await stat(filePath);
     } catch {
       return; // File vanished or cannot be statted; never touch it.
     }
-    if (!info.isFile() || info.size <= 0) return;
+    if (!info.isFile()) return;
+    if (info.size <= 0) {
+      stats.waiting += 1;
+      return;
+    }
 
     const size = info.size;
     const mtimeMs = Math.floor(info.mtimeMs);
     const nowMs = this.now();
 
     // Still being written (or only just finished): wait until it has been quiet.
-    if (nowMs - mtimeMs < this.settleMs) return;
+    if (nowMs - mtimeMs < this.settleMs) {
+      stats.waiting += 1;
+      return;
+    }
 
     const previous = this.options.store.getWatchedFile(filePath);
     const sameInput =
@@ -148,12 +192,18 @@ export class ReplayWatcher {
       previous.uploadVersion === this.options.uploadVersion;
 
     if (sameInput) {
-      if (previous.status === 'imported') return;
+      if (previous.status === 'imported') {
+        stats.unchanged += 1;
+        return;
+      }
       if (previous.status === 'error') {
         const attempts = Math.max(1, previous.attempts);
         const delay = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** Math.min(attempts - 1, 10));
         const lastAttempt = Date.parse(previous.lastAttemptAt);
-        if (Number.isFinite(lastAttempt) && nowMs - lastAttempt < delay) return;
+        if (Number.isFinite(lastAttempt) && nowMs - lastAttempt < delay) {
+          stats.retrying += 1;
+          return;
+        }
       }
     }
 
@@ -182,8 +232,12 @@ export class ReplayWatcher {
       };
       this.options.store.upsertWatchedFile(watched);
       if (result.reparsed) {
+        stats.reparsed += 1;
         this.logger.log(`[watch] Reparsed ${fileName} with upload version ${this.options.uploadVersion}`);
-      } else if (!result.duplicate) {
+      } else if (result.duplicate) {
+        stats.duplicates += 1;
+      } else {
+        stats.imported += 1;
         this.logger.log(
           `[watch] Imported ${fileName} (${result.match.lobby.bots} bots, ${result.match.lobby.realPlayers} real players)`,
         );
@@ -203,6 +257,7 @@ export class ReplayWatcher {
         lastAttemptAt: attemptedAt,
       };
       this.options.store.upsertWatchedFile(watched);
+      stats.failed += 1;
       this.logger.warn(`[watch] Could not import ${fileName} (attempt ${attempts}): ${message}`);
     }
   }

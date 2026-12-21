@@ -48,8 +48,6 @@ async function withWatchDir<T>(fn: (paths: { base: string; watchDir: string; dbP
   }
 }
 
-const silentLogger = { log: () => undefined, warn: () => undefined };
-
 describe('ReplayWatcher', () => {
   it('imports settled replays, waits for in-progress files, ignores others and never deletes sources', async () => {
     await withWatchDir(async ({ watchDir, dbPath }) => {
@@ -68,6 +66,7 @@ describe('ReplayWatcher', () => {
       decoder.payloads.set('settled.replay', payloadFor('session-settled'));
       decoder.payloads.set('in-progress.replay', payloadFor('session-in-progress'));
 
+      const logs: string[] = [];
       const watcher = new ReplayWatcher({
         watchDir,
         store,
@@ -75,10 +74,13 @@ describe('ReplayWatcher', () => {
         uploadVersion: 1,
         settleMs: 30_000,
         now: () => nowMs,
-        logger: silentLogger,
+        logger: { log: (m) => logs.push(m), warn: (m) => logs.push(m) },
       });
 
       await watcher.scan();
+      expect(logs[logs.length - 1]).toBe(
+        '[watch] Scan: 2 replay files — 1 imported, 1 waiting for writes to settle',
+      );
       expect(decoder.calls).toBe(1);
       expect(store.list().map((m) => m.sourceFile)).toEqual(['settled.replay']);
       expect(store.list()[0]).toMatchObject({ uploadVersion: 1 });
@@ -89,9 +91,20 @@ describe('ReplayWatcher', () => {
       expect(await readdir(watchDir)).toEqual(['in-progress.replay', 'notes.txt', 'settled.replay']);
       expect(store.listDetails()[0].uploadVersion).toBe(1);
 
-      // Unchanged files are not decoded again.
+      // Unchanged files are not decoded again, and every scan logs a summary.
       await watcher.scan();
       expect(decoder.calls).toBe(1);
+      expect(logs[logs.length - 1]).toBe('[watch] Scan: 2 replay files — 1 unchanged, 1 waiting for writes to settle');
+
+      // A scan with no replay files still logs a heartbeat.
+      await rm(inProgressFile);
+      await rm(settledFile);
+      await watcher.scan();
+      expect(logs[logs.length - 1]).toBe('[watch] Scan: 0 replay files — nothing to do');
+      expect(await readdir(watchDir)).toEqual(['notes.txt']);
+      // Re-create for the remainder of this test.
+      await writeReplay(settledFile, 'settled replay bytes', old);
+      await writeReplay(inProgressFile, 'still recording', nowMs);
 
       // Once the game stops writing, the file settles and is imported.
       await writeReplay(inProgressFile, 'still recording', old);
