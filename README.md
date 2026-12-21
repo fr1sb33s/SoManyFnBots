@@ -33,12 +33,15 @@ No external database service is required — SQLite is embedded in the local ser
 ### Docker (bundles Node.js 22 + .NET 10 runtime)
 
 ```bash
+mkdir -p data                     # host folder for the library (already in the repo)
 docker compose up -d --build      # build the image and start DropLens
 docker compose logs -f            # optional: follow the server logs
-docker compose down               # stop DropLens (your library stays in the volume)
+docker compose down               # stop DropLens (your library stays in ./data)
 ```
 
-Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your library is kept in the named `droplens-data` volume mounted at `/app/data`, so it survives rebuilds and `docker compose down`. Run `docker compose down -v` only if you want to erase it.
+Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your library lives in **`./data/droplens.db`** on the host, bind-mounted to `/app/data` inside the container. Because it is an ordinary host folder, it survives rebuilds, `docker compose down`, and even `docker compose down -v`. Delete `./data/` yourself if you ever want to erase it.
+
+The folder (not a single file) is mounted because SQLite keeps `-wal`/`-shm` sidecar files next to `droplens.db`. On Linux, if the container cannot write to `./data`, make sure it is owned by UID 1000 (the image runs as the `node` user): `chown -R 1000:1000 data`.
 
 Prefer plain Docker? The same image works without Compose:
 
@@ -46,9 +49,21 @@ Prefer plain Docker? The same image works without Compose:
 docker build -t droplens .
 docker run -d --name droplens \
   -p 127.0.0.1:8787:8787 \
-  -v droplens-data:/app/data \
+  -v "$PWD/data:/app/data" \
   droplens
 ```
+
+**Upgrading from the old `droplens-data` volume:** stop the old container, copy the volume contents into `./data` once, then start with the new Compose file. The old `matches.json` (or SQLite database) is picked up automatically:
+
+```bash
+docker inspect droplens --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}'  # while the old container exists
+docker compose down
+mkdir -p data
+docker run --rm -v droplens_droplens-data:/from -v "$PWD/data":/to alpine sh -c 'cp -a /from/. /to/'
+docker compose up -d --build
+```
+
+If the old container is already gone, find the volume name with `docker volume ls | grep droplens`.
 
 What's in the image:
 
@@ -193,7 +208,7 @@ Every real-player name in DropLens links to `https://fortnitetracker.com/profile
 ### Data & privacy
 
 - The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests on its own (fonts and icons are bundled). Real-player names are plain links to FortniteTracker search pages and only contact that site when you click them. In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
-- Your library is stored in **`data/droplens.db`** (SQLite, WAL mode) from source, or in the **`droplens-data`** Docker volume (`/app/data/droplens.db`). It is easy to back up or inspect with any SQLite tool, and is not in the image or git. A legacy `data/matches.json` is left in place as a backup after the one-time migration.
+- Your library is stored in **`data/droplens.db`** (SQLite, WAL mode) both from source and in Docker, where the host `./data` folder is bind-mounted to `/app/data`. It is easy to back up or inspect with any SQLite tool, and is not in git (only a `.gitkeep` placeholder is tracked). A legacy `data/matches.json` is left in place as a backup after the one-time migration.
 - Deleting a match removes it from the library only. Your original `.replay` file is never modified or removed.
 - Temporary uploads live in `data/uploads/` and are deleted after each import attempt.
 
@@ -258,7 +273,7 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 - **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, enforces a decode timeout, guards output size, and maps failures into readable messages without leaking host paths.
 - **`server/src/index.ts`** bootstraps the store and app, logs the chosen decoder runtime, and warns at startup if no .NET 10 runtime is available.
 - **`web/src/lib/MatchesContext.tsx`** owns the match library and a sequential upload queue; components under `web/src/components` and pages under `web/src/pages` render it.
-- **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs it with a persistent `droplens-data` volume, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
+- **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs it with the host `./data` folder bind-mounted to `/app/data`, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
 
 ## Testing
 
@@ -271,7 +286,7 @@ The test suite covers playlist label heuristics, release parsing, bot vs NPC cla
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
-The container was built and checked with Docker Desktop (Docker Engine 29.10.2): `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through the named volume, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
+The container was built and checked with Docker Desktop (Docker Engine 29.10.2) with a host bind mount: `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through `./data`, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
 
 **Verified against real replays** (with FortniteReplayReader 3.2.1):
 

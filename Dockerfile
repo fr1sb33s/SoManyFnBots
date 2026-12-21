@@ -3,7 +3,7 @@
 # DropLens — self-contained image with the .NET 10 runtime and Node.js 22.
 #
 #   docker build -t droplens .
-#   docker run --rm -p 127.0.0.1:8787:8787 -v droplens-data:/app/data droplens
+#   docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/data:/app/data" droplens
 #
 # The API listens on 0.0.0.0 *inside* the container (required for port
 # publishing); publish it to 127.0.0.1 only so it stays local to your machine.
@@ -90,13 +90,13 @@ COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net1
 COPY --chown=node:node server/package.json ./server/package.json
 
 # The SQLite library (data/droplens.db), a legacy data/matches.json for one-time
-# migration, and temporary uploads live here; mount a volume on /app/data to
+# migration, and temporary uploads live here. Bind-mount a host folder on
+# /app/data (e.g. -v "$PWD/data:/app/data" or compose's ./data:/app/data) to
 # keep your library across container rebuilds.
 RUN mkdir -p /app/data && chown -R node:node /app/data
 
 USER node
 EXPOSE 8787
-VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8787) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

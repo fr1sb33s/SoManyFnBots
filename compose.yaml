@@ -7,8 +7,8 @@ services:
       # Bound to host loopback only: DropLens stays local to this machine.
       - "127.0.0.1:8787:8787"
     volumes:
-      - droplens-data:/app/data
+      # Bind mount the host data folder instead of a managed Docker volume.
+      # SQLite also keeps -wal/-shm sidecar files beside droplens.db, so the
+      # whole folder is mounted rather than a single database file.
+      - ./data:/app/data
     restart: unless-stopped
-
-volumes:
-  droplens-data:
