@@ -8,11 +8,10 @@ import { useTitle } from '../lib/useTitle';
 import { formatPlayedAt } from '../lib/format';
 import type { MatchSummary } from '../types';
 
-type Filter = 'all' | 'wins' | 'bots';
+type Filter = 'all' | 'wins';
 
 function matchesFilter(match: MatchSummary, filter: Filter): boolean {
   if (filter === 'wins') return match.result.victory;
-  if (filter === 'bots') return match.lobby.bots > 0;
   return true;
 }
 
@@ -55,7 +54,6 @@ export function MatchesPage() {
   const normalizedQuery = query.trim().toLowerCase();
   const visible = list.filter((match) => matchesFilter(match, filter) && matchesQuery(match, normalizedQuery));
   const wins = list.filter((match) => match.result.victory).length;
-  const withBots = list.filter((match) => match.lobby.bots > 0).length;
 
   return (
     <div className="page">
@@ -108,14 +106,6 @@ export function MatchesPage() {
                 onClick={() => setFilter('wins')}
               >
                 Victories <span className="chip-count">{wins}</span>
-              </button>
-              <button
-                type="button"
-                className={`chip${filter === 'bots' ? ' is-active' : ''}`}
-                aria-pressed={filter === 'bots'}
-                onClick={() => setFilter('bots')}
-              >
-                Bots flagged <span className="chip-count">{withBots}</span>
               </button>
             </div>
 

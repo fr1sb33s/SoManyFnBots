@@ -17,7 +17,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Versioned uploads.** Every stored match records which upload version decoded it (`versions.txt`). Re-uploading a match decoded by an older version reparses it automatically and updates the record, so newly added fields are picked up without deleting it first.
 - **Automatic import.** Mount Fortnite's Demos folder read-only and So Many Fn Bots polls it on a schedule, importing finished matches automatically while waiting for in-progress recordings to settle — and never touching or deleting source replays.
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
-- **A library that stays yours.** Matches live in a local SQLite database at `data/so-many-fn-bots.db` (with a one-time import of any legacy `matches.json`). Search, filter victories or bot-containing lobbies, and delete matches you no longer want.
+- **A library that stays yours.** Matches live in a local SQLite database at `data/so-many-fn-bots.db` (with a one-time import of any legacy `matches.json`). Search, filter victories, and delete matches you no longer want.
 - **Polished, responsive UI.** Dark navy panels, lime accent, Figtree typeface, skeleton loaders, empty/error states, and a mobile layout down to 390 px wide.
 
 | Lobby with bots | Mobile |
