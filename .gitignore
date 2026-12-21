@@ -13,6 +13,9 @@ data/*
 fixtures/
 *.replay
 
+# Local configuration
+.env
+
 # Logs / editor noise
 *.log
 .DS_Store

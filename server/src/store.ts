@@ -5,12 +5,27 @@ import Database from 'better-sqlite3';
 import { sortSummaries, summarizeOpponentEncounters, type OpponentEncounter } from './analyze.js';
 import type { MatchDetail, MatchEliminator, MatchPlayer, MatchSummary, OpponentReport } from './types.js';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const LEGACY_MIGRATION_KEY = 'legacy_matches_json_migrated';
 
 const SUMMARY_COLUMNS = `
   id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
   playlist_json, build_json, map, lobby_json, result_json, owner_json, eliminated_by_json, stats_json
+`;
+
+const SCHEMA_V3 = `
+CREATE TABLE IF NOT EXISTS watch_files (
+  path TEXT PRIMARY KEY,
+  file_name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ms INTEGER NOT NULL,
+  match_id TEXT,
+  upload_version INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_attempt_at TEXT NOT NULL
+);
 `;
 
 const SCHEMA_V1 = `
@@ -61,6 +76,34 @@ CREATE TABLE IF NOT EXISTS match_players (
 CREATE INDEX IF NOT EXISTS idx_match_players_player_id ON match_players(player_id);
 CREATE INDEX IF NOT EXISTS idx_match_players_match ON match_players(match_id);
 `;
+
+export type WatchedFileStatus = 'imported' | 'error';
+
+export interface WatchedFileState {
+  path: string;
+  fileName: string;
+  size: number;
+  mtimeMs: number;
+  matchId: string | null;
+  uploadVersion: number;
+  status: WatchedFileStatus;
+  error: string | null;
+  attempts: number;
+  lastAttemptAt: string;
+}
+
+interface WatchRow {
+  path: string;
+  file_name: string;
+  size: number;
+  mtime_ms: number;
+  match_id: string | null;
+  upload_version: number;
+  status: string;
+  error: string | null;
+  attempts: number;
+  last_attempt_at: string;
+}
 
 interface MatchRow {
   id: string;
@@ -173,6 +216,8 @@ export class MatchStore {
         if (version < 1) db.exec(SCHEMA_V1);
         // v2: remember which upload/analysis version decoded each record.
         if (version < 2) db.exec('ALTER TABLE matches ADD COLUMN upload_version INTEGER NOT NULL DEFAULT 0');
+        // v3: persist watched-folder file state for automatic re-imports.
+        if (version < 3) db.exec(SCHEMA_V3);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       });
       migrate();
@@ -421,6 +466,56 @@ export class MatchStore {
 
     this.opponentCache = summarizeOpponentEncounters(encounters, counts.analyzed, counts.legacy);
     return this.opponentCache;
+  }
+
+  getWatchedFile(filePath: string): WatchedFileState | undefined {
+    const db = this.requireDb();
+    const row = db.prepare('SELECT * FROM watch_files WHERE path = ?').get(filePath) as WatchRow | undefined;
+    if (!row) return undefined;
+    return {
+      path: row.path,
+      fileName: row.file_name,
+      size: row.size,
+      mtimeMs: row.mtime_ms,
+      matchId: row.match_id,
+      uploadVersion: row.upload_version,
+      status: row.status === 'error' ? 'error' : 'imported',
+      error: row.error,
+      attempts: row.attempts,
+      lastAttemptAt: row.last_attempt_at,
+    };
+  }
+
+  upsertWatchedFile(state: WatchedFileState): void {
+    const db = this.requireDb();
+    db.prepare(
+      `INSERT INTO watch_files (
+        path, file_name, size, mtime_ms, match_id, upload_version, status, error, attempts, last_attempt_at
+      ) VALUES (
+        @path, @fileName, @size, @mtimeMs, @matchId, @uploadVersion, @status, @error, @attempts, @lastAttemptAt
+      )
+      ON CONFLICT(path) DO UPDATE SET
+        file_name = excluded.file_name,
+        size = excluded.size,
+        mtime_ms = excluded.mtime_ms,
+        match_id = excluded.match_id,
+        upload_version = excluded.upload_version,
+        status = excluded.status,
+        error = excluded.error,
+        attempts = excluded.attempts,
+        last_attempt_at = excluded.last_attempt_at`,
+    ).run({
+      path: state.path,
+      fileName: state.fileName,
+      size: state.size,
+      mtimeMs: state.mtimeMs,
+      matchId: state.matchId,
+      uploadVersion: state.uploadVersion,
+      status: state.status,
+      error: state.error,
+      attempts: state.attempts,
+      lastAttemptAt: state.lastAttemptAt,
+    });
   }
 
   async add(detail: MatchDetail): Promise<void> {

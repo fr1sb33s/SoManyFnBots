@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { buildMatch, toSummary } from './analyze.js';
+import { importReplayFile } from './importer.js';
 import { ReplayDecodeError, type ReplayDecoder } from './parser.js';
 import type { MatchStore } from './store.js';
 import type { ImportResult, MatchDetail, MatchSummary } from './types.js';
@@ -39,23 +39,6 @@ const asyncHandler =
   (req: Request, res: Response, next: NextFunction): void => {
     handler(req, res, next).catch(next);
   };
-
-function sanitizeFileName(original: string | undefined): string {
-  const base = path.basename(original ?? 'replay.replay');
-  // Strip control characters and limit length; keep it purely for display.
-  const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return (cleaned || 'replay.replay').slice(0, 180);
-}
-
-function hashFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
-}
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -163,31 +146,14 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
           throw new HttpError(400, 'EMPTY_FILE', 'That replay file is empty.');
         }
 
-        const payload = await decoder.decode(tempPath);
-        const fileHash = await hashFile(tempPath);
-        const detail = buildMatch(payload, {
-          sourceFile: sanitizeFileName(file.originalname),
-          fileHash,
-          now: new Date().toISOString(),
+        const result: ImportResult = await importReplayFile({
+          store,
+          decoder,
           uploadVersion,
+          filePath: tempPath,
+          originalName: file.originalname,
         });
-
-        const existing = store.findByFingerprint(detail.fingerprint);
-        if (existing) {
-          if (existing.uploadVersion !== uploadVersion) {
-            await store.replace(existing.id, detail);
-            const result: ImportResult = { match: toSummary(detail), duplicate: false, reparsed: true };
-            res.status(200).json(result);
-            return;
-          }
-          const result: ImportResult = { match: toSummary(existing), duplicate: true };
-          res.status(200).json(result);
-          return;
-        }
-
-        await store.add(detail);
-        const result: ImportResult = { match: toSummary(detail), duplicate: false };
-        res.status(201).json(result);
+        res.status(result.duplicate || result.reparsed ? 200 : 201).json(result);
       } catch (error) {
         if (error instanceof ReplayDecodeError) {
           throw new HttpError(422, 'DECODE_FAILED', error.message);

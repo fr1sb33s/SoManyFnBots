@@ -176,9 +176,13 @@ describe('MatchStore (SQLite)', () => {
       store.close();
 
       const check = new Database(dbPath);
-      expect(Number(check.pragma('user_version', { simple: true }))).toBe(2);
+      expect(Number(check.pragma('user_version', { simple: true }))).toBe(3);
       const columns = check.prepare('PRAGMA table_info(matches)').all() as Array<{ name: string }>;
       expect(columns.some((column) => column.name === 'upload_version')).toBe(true);
+      const watchTable = check
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch_files'")
+        .get() as { name?: string } | undefined;
+      expect(watchTable?.name).toBe('watch_files');
       check.close();
     });
   });

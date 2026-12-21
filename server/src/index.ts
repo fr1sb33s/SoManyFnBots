@@ -6,6 +6,7 @@ import { createApp } from './app.js';
 import { DEFAULT_DECODE_TIMEOUT_MS, DotnetReplayDecoder, resolveDotnetPath } from './parser.js';
 import { MatchStore } from './store.js';
 import { loadUploadVersion, UPLOAD_VERSION_FILE } from './version.js';
+import { ReplayWatcher } from './watcher.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // server/src (dev via tsx) and server/dist (build) are both two levels below the repo root.
@@ -17,17 +18,25 @@ const dataDir = process.env.DROPLENS_DATA_DIR
 
 const dotnetPath = resolveDotnetPath();
 
-function readTimeoutMs(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === '') return DEFAULT_DECODE_TIMEOUT_MS;
+function readPositiveMs(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    console.warn(`[droplens] Ignoring invalid DROPLENS_DECODE_TIMEOUT_MS="${raw}"; using ${DEFAULT_DECODE_TIMEOUT_MS} ms.`);
-    return DEFAULT_DECODE_TIMEOUT_MS;
+    console.warn(`[droplens] Ignoring invalid ${name}="${raw}"; using ${fallback} ms.`);
+    return fallback;
   }
   return Math.floor(parsed);
 }
 
-const decodeTimeoutMs = readTimeoutMs(process.env.DROPLENS_DECODE_TIMEOUT_MS);
+const decodeTimeoutMs = readPositiveMs(
+  process.env.DROPLENS_DECODE_TIMEOUT_MS,
+  DEFAULT_DECODE_TIMEOUT_MS,
+  'DROPLENS_DECODE_TIMEOUT_MS',
+);
+const watchDirRaw = process.env.DROPLENS_WATCH_DIR?.trim();
+const watchDir = watchDirRaw ? path.resolve(watchDirRaw) : null;
+const watchIntervalMs = readPositiveMs(process.env.DROPLENS_WATCH_INTERVAL_MS, 60_000, 'DROPLENS_WATCH_INTERVAL_MS');
+const watchSettleMs = readPositiveMs(process.env.DROPLENS_WATCH_SETTLE_MS, 30_000, 'DROPLENS_WATCH_SETTLE_MS');
 
 const parserDll = process.env.DROPLENS_PARSER_DLL
   ? path.resolve(process.env.DROPLENS_PARSER_DLL)
@@ -53,6 +62,17 @@ await store.init();
 
 const decoder = new DotnetReplayDecoder(dotnetPath, parserDll, decodeTimeoutMs);
 const app = createApp({ store, decoder, dataDir, webDist, uploadVersion });
+
+const watcher = watchDir
+  ? new ReplayWatcher({
+      watchDir,
+      store,
+      decoder,
+      uploadVersion,
+      intervalMs: watchIntervalMs,
+      settleMs: watchSettleMs,
+    })
+  : null;
 
 const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? '127.0.0.1';
@@ -85,7 +105,13 @@ const server = app.listen(port, host, () => {
   console.log(`  Data folder: ${dataDir}`);
   console.log(`  Library database: ${path.join(dataDir, 'droplens.db')}`);
   console.log(`  Upload version: ${uploadVersion} (${versionsPath})`);
+  if (watcher) {
+    console.log(
+      `  Watching replays: ${watcher.directory} every ${watchIntervalMs} ms (settle ${watchSettleMs} ms)`,
+    );
+  }
   console.log(`  Decoder runtime: ${dotnetPath}\n`);
+  watcher?.start();
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {
@@ -99,8 +125,10 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     server.close(() => {
-      store.close();
-      process.exit(0);
+      void (watcher?.stop() ?? Promise.resolve()).finally(() => {
+        store.close();
+        process.exit(0);
+      });
     });
   });
 }
