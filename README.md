@@ -14,7 +14,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Who eliminated you.** Every non-victory match card and report names the player who eliminated you, with a real player / Bot / NPC badge and the time of the elimination.
 - **FortniteTracker links.** Real-player names link to their FortniteTracker profile search in a new tab (for example `Agent Virtue` → `https://fortnitetracker.com/profile/search?q=Agent+Virtue`).
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
-- **A library that stays yours.** Matches live in a readable JSON file in `data/matches.json`. Search, filter victories or bot-containing lobbies, and delete matches you no longer want.
+- **A library that stays yours.** Matches live in a local SQLite database at `data/droplens.db` (with a one-time import of any legacy `matches.json`). Search, filter victories or bot-containing lobbies, and delete matches you no longer want.
 - **Polished, responsive UI.** Dark navy panels, lime accent, Figtree typeface, skeleton loaders, empty/error states, and a mobile layout down to 390 px wide.
 
 | Lobby with bots | Mobile |
@@ -26,7 +26,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Docker (recommended):** Docker Engine or Docker Desktop with Compose v2. The image bundles Node.js 22 and the .NET 10 runtime, so nothing else is needed on your machine.
 - **Or run from source:** **Node.js ≥ 22.12** and npm (tested with Node 22.12.0, npm 10.9), plus the **.NET 10 SDK** for the C# replay decoder (tested with SDK 10.0.405).
 
-No database or other services are required.
+No external database service is required — SQLite is embedded in the local server, and the library is a single file on disk.
 
 ## Quick start
 
@@ -118,7 +118,7 @@ What happens on import:
 1. The file is stored temporarily under `<data dir>/uploads/`.
 2. The C# decoder reads it into a trimmed JSON snapshot (schema v2).
 3. The server hashes the file, analyses the snapshot and builds the match record.
-4. The temporary upload is deleted — only the decoded JSON is kept in `data/matches.json`.
+4. The temporary upload is deleted — only the analysed match record is kept in the SQLite library `data/droplens.db`.
 5. The UI updates immediately with a toast (or a readable error if the replay can't be decoded).
 
 Each decoded match takes roughly 1–2 seconds on the sample replays. If the decoder hangs on a damaged or unsupported replay, DropLens stops it after 30 seconds and reports an error, so the rest of a bulk import keeps going.
@@ -183,10 +183,17 @@ Every real-player name in DropLens links to `https://fortnitetracker.com/profile
 - Linked names include the player who eliminated you, the replay owner, real players in the roster, real victims in the elimination log and frequent opponents on the dashboard.
 - Bots and NPCs are not linked.
 
+### Storage
+
+- **Library database:** `<data dir>/droplens.db` (SQLite, WAL mode). Tables: `matches` (summary columns + JSON columns for playlist/build/lobby/result/owner/stats/teams/eliminations), `match_players` (one row per tracked player with indexed `player_id`, team and bot flag for fast opponent queries) and `meta` (migration markers). `fingerprint` is unique; deleting a match cascades to its player rows.
+- **Schema migrations:** tracked with `PRAGMA user_version`; an older server refuses to open a newer schema rather than corrupting it.
+- **Legacy migration:** on first start, an existing `data/matches.json` (store version 1) is imported once into SQLite, preserving old records exactly (including fields that were absent at the time). The migration marker stops deleted matches from coming back on restart, and `matches.json` is left untouched as a backup. A malformed legacy file stops startup with a clear error instead of being silently ignored.
+- **No replay or snapshot copies are kept yet:** uploaded `.replay` files are still decoded from `uploads/` and deleted; originals stay in Fortnite's Demos folder. New analysis fields can be backfilled for matches imported after the feature that introduced them by re-importing the original replay.
+
 ### Data & privacy
 
 - The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests on its own (fonts and icons are bundled). Real-player names are plain links to FortniteTracker search pages and only contact that site when you click them. In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
-- Your library is stored in **`data/matches.json`** from source, or in the **`droplens-data`** Docker volume (`/app/data/matches.json`). Both are easy to back up or inspect, and neither is in the image or git.
+- Your library is stored in **`data/droplens.db`** (SQLite, WAL mode) from source, or in the **`droplens-data`** Docker volume (`/app/data/droplens.db`). It is easy to back up or inspect with any SQLite tool, and is not in the image or git. A legacy `data/matches.json` is left in place as a backup after the one-time migration.
 - Deleting a match removes it from the library only. Your original `.replay` file is never modified or removed.
 - Temporary uploads live in `data/uploads/` and are deleted after each import attempt.
 
@@ -196,7 +203,7 @@ Every real-player name in DropLens links to `https://fortnitetracker.com/profile
 | --- | --- | --- |
 | `PORT` | `8787` | Local port for the API / production server |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address. Keep `127.0.0.1` from source; the container needs `0.0.0.0` and is published to host loopback instead |
-| `DROPLENS_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where `matches.json` and temporary uploads live |
+| `DROPLENS_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where `droplens.db`, a legacy `matches.json` (migrated once) and temporary uploads live |
 | `DROPLENS_DOTNET` | auto-detected | Full path to the `dotnet` executable; overrides the lookup described above |
 | `DROPLENS_PARSER_DLL` | `parser/bin/Release/net10.0/ReplayDecoder.dll` | Override the decoder DLL path |
 | `DROPLENS_DECODE_TIMEOUT_MS` | `30000` | Stop a decoder process that runs longer than this and report a decode error; the rest of the import queue continues |
@@ -238,7 +245,7 @@ parser/   C# .NET 10 console app — FortniteReplayReader 3.2.1
           reads a .replay, writes a trimmed JSON snapshot to stdout
    │
 server/   Express 5 + TypeScript (tsx in dev)
-          spawns the decoder, analyses snapshots, JSON-file store, REST API
+          spawns the decoder, analyses snapshots, SQLite store, REST API
    │
 web/      React 19 + Vite 8 + React Router 7, hand-written CSS
           dashboard, match history, match report, import tray, drag & drop
@@ -246,7 +253,7 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 
 - **`parser/Program.cs`** uses `FortniteReplayReader` in `ParseMode.Minimal` (event chunks + player/team/game state, no movement samples) for speed, and emits schema v2: `replay`, `stats`, `players`, `teams`, `eliminations`.
 - **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, owner eliminations, who eliminated the owner, frequent-opponent aggregation, ordering, and never-invent-data rules.
-- **`server/src/store.ts`** keeps matches in memory and persists atomically (temp file + rename) to `data/matches.json`, serialising concurrent writes.
+- **`server/src/store.ts`** is a SQLite-backed store (`better-sqlite3`) at `data/droplens.db`: WAL journal, foreign keys with cascading deletes, indexed fingerprint lookup, normalised `match_players` for SQL opponent aggregation, schema versioning via `PRAGMA user_version`, and a one-time import of legacy `data/matches.json`.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
 - **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, enforces a decode timeout, guards output size, and maps failures into readable messages without leaking host paths.
 - **`server/src/index.ts`** bootstraps the store and app, logs the chosen decoder runtime, and warns at startup if no .NET 10 runtime is available.
@@ -256,11 +263,11 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 54 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, dotnet lookup, decode timeout, API + store
+npm test             # 57 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, SQLite store + legacy migration, dotnet lookup, decode timeout, API
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, persistence and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 

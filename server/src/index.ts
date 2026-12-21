@@ -34,7 +34,7 @@ const parserDll = process.env.DROPLENS_PARSER_DLL
 
 const webDist = path.join(rootDir, 'web', 'dist');
 
-const store = new MatchStore(path.join(dataDir, 'matches.json'));
+const store = new MatchStore(path.join(dataDir, 'droplens.db'));
 await store.init();
 
 const decoder = new DotnetReplayDecoder(dotnetPath, parserDll, decodeTimeoutMs);
@@ -69,6 +69,7 @@ if (!hasDotnet10Runtime) {
 const server = app.listen(port, host, () => {
   console.log(`\n  DropLens is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   console.log(`  Data folder: ${dataDir}`);
+  console.log(`  Library database: ${path.join(dataDir, 'droplens.db')}`);
   console.log(`  Decoder runtime: ${dotnetPath}\n`);
 });
 
@@ -82,6 +83,9 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0));
+    server.close(() => {
+      store.close();
+      process.exit(0);
+    });
   });
 }

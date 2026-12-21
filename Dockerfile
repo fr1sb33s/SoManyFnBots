@@ -48,7 +48,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY server/package.json server/package.json
 COPY web/package.json web/package.json
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && mkdir -p server/node_modules
 
 # ---------------------------------------------------------------------------
 # 4. Runtime image: Node.js 22 + .NET 10 runtime
@@ -82,13 +82,16 @@ WORKDIR /app
 
 # Runtime pieces only: compiled server, built web app, published decoder, deps.
 COPY --from=node-deps --chown=node:node /src/node_modules ./node_modules
+# better-sqlite3 may be nested under the server workspace rather than hoisted.
+COPY --from=node-deps --chown=node:node /src/server/node_modules ./server/node_modules
 COPY --from=node-build --chown=node:node /src/server/dist ./server/dist
 COPY --from=node-build --chown=node:node /src/web/dist ./web/dist
 COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net10.0
 COPY --chown=node:node server/package.json ./server/package.json
 
-# Matches (data/matches.json) and temporary uploads live here; mount a volume
-# on /app/data to keep your library across container rebuilds.
+# The SQLite library (data/droplens.db), a legacy data/matches.json for one-time
+# migration, and temporary uploads live here; mount a volume on /app/data to
+# keep your library across container rebuilds.
 RUN mkdir -p /app/data && chown -R node:node /app/data
 
 USER node

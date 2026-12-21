@@ -1,93 +1,432 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { sortSummaries, toSummary } from './analyze.js';
-import type { MatchDetail, MatchSummary } from './types.js';
+import Database from 'better-sqlite3';
+import { sortSummaries, summarizeOpponentEncounters, type OpponentEncounter } from './analyze.js';
+import type { MatchDetail, MatchEliminator, MatchPlayer, MatchSummary, OpponentReport } from './types.js';
 
-interface StoreFile {
-  version: 1;
-  matches: MatchDetail[];
+const SCHEMA_VERSION = 1;
+const LEGACY_MIGRATION_KEY = 'legacy_matches_json_migrated';
+
+const SUMMARY_COLUMNS = `
+  id, imported_at, source_file, fingerprint, played_at, started_at_utc, duration_ms,
+  playlist_json, build_json, map, lobby_json, result_json, owner_json, eliminated_by_json, stats_json
+`;
+
+const SCHEMA_V1 = `
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS matches (
+  id TEXT PRIMARY KEY,
+  imported_at TEXT NOT NULL,
+  source_file TEXT NOT NULL,
+  fingerprint TEXT NOT NULL UNIQUE,
+  played_at TEXT,
+  started_at_utc TEXT,
+  duration_ms INTEGER NOT NULL,
+  playlist_json TEXT NOT NULL,
+  build_json TEXT NOT NULL,
+  map TEXT,
+  lobby_json TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  owner_json TEXT NOT NULL,
+  has_owner INTEGER NOT NULL,
+  owner_team_index INTEGER,
+  eliminated_by_json TEXT,
+  stats_json TEXT NOT NULL,
+  teams_json TEXT NOT NULL,
+  eliminations_json TEXT,
+  legacy_players INTEGER NOT NULL DEFAULT 0,
+  parser_library_version TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_matches_played_at ON matches(played_at);
+
+CREATE TABLE IF NOT EXISTS match_players (
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  player_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  is_bot INTEGER NOT NULL,
+  is_replay_owner INTEGER NOT NULL,
+  player_id TEXT,
+  team_index INTEGER,
+  data_json TEXT NOT NULL,
+  PRIMARY KEY (match_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_players_player_id ON match_players(player_id);
+CREATE INDEX IF NOT EXISTS idx_match_players_match ON match_players(match_id);
+`;
+
+interface MatchRow {
+  id: string;
+  imported_at: string;
+  source_file: string;
+  fingerprint: string;
+  played_at: string | null;
+  started_at_utc: string | null;
+  duration_ms: number;
+  playlist_json: string;
+  build_json: string;
+  map: string | null;
+  lobby_json: string;
+  result_json: string;
+  owner_json: string;
+  has_owner: number;
+  owner_team_index: number | null;
+  eliminated_by_json: string | null;
+  stats_json: string;
+  teams_json: string;
+  eliminations_json: string | null;
+  legacy_players: number;
+  parser_library_version: string;
 }
 
+type SummaryRow = Pick<
+  MatchRow,
+  | 'id'
+  | 'imported_at'
+  | 'source_file'
+  | 'fingerprint'
+  | 'played_at'
+  | 'started_at_utc'
+  | 'duration_ms'
+  | 'playlist_json'
+  | 'build_json'
+  | 'map'
+  | 'lobby_json'
+  | 'result_json'
+  | 'owner_json'
+  | 'eliminated_by_json'
+  | 'stats_json'
+>;
+
 /**
- * A tiny JSON-file store. Everything is local, human-inspectable and easy to
- * back up: all matches live in data/matches.json.
+ * SQLite-backed match library (data/droplens.db).
+ *
+ * Everything lives in one local database file: summary fields are columns,
+ * nested objects are JSON columns, and tracked players are also normalised into
+ * match_players for fast indexed queries (e.g. frequent opponents). The store
+ * opens in WAL mode with foreign keys enabled; deletes cascade to players.
+ *
+ * On first start it imports a legacy data/matches.json (version 1) once, then
+ * records a marker in the meta table so deleting matches never resurrects them.
  */
 export class MatchStore {
-  private readonly matches = new Map<string, MatchDetail>();
-  private writeChain: Promise<void> = Promise.resolve();
+  private db: Database.Database | null = null;
+  private opponentCache: OpponentReport | null = null;
+  private readonly legacyJsonPath: string;
 
-  constructor(private readonly filePath: string) {}
+  constructor(
+    private readonly dbPath: string,
+    legacyJsonPath?: string,
+  ) {
+    this.legacyJsonPath = legacyJsonPath ?? path.join(path.dirname(dbPath), 'matches.json');
+  }
 
   async init(): Promise<void> {
-    await mkdir(path.dirname(this.filePath), { recursive: true });
+    await mkdir(path.dirname(this.dbPath), { recursive: true });
+    const db = new Database(this.dbPath);
+    this.db = db;
     try {
-      const raw = await readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<StoreFile>;
-      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.matches)) {
-        throw new Error('Unrecognised matches.json format');
-      }
-      this.matches.clear();
-      for (const match of parsed.matches) {
-        if (match && typeof match.id === 'string') this.matches.set(match.id, match);
-      }
+      db.pragma('journal_mode = WAL');
+      db.pragma('synchronous = NORMAL');
+      db.pragma('foreign_keys = ON');
+      db.pragma('busy_timeout = 5000');
+      this.migrateSchema();
+      await this.importLegacyJson();
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') return; // fresh install
+      db.close();
+      this.db = null;
+      throw error;
+    }
+  }
+
+  close(): void {
+    if (this.db) {
+      this.db.close();
+      this.db = null;
+    }
+  }
+
+  private requireDb(): Database.Database {
+    if (!this.db) throw new Error('MatchStore has not been initialised.');
+    return this.db;
+  }
+
+  private migrateSchema(): void {
+    const db = this.requireDb();
+    const version = Number(db.pragma('user_version', { simple: true }) ?? 0);
+    if (version > SCHEMA_VERSION) {
       throw new Error(
-        `Could not read ${this.filePath}: ${error instanceof Error ? error.message : String(error)}. ` +
-          'Move the file aside to start with an empty library.',
+        `This library uses SQLite schema v${version}, but this DropLens build only understands v${SCHEMA_VERSION}. Upgrade DropLens or move the database aside.`,
       );
     }
+    if (version < SCHEMA_VERSION) {
+      const migrate = db.transaction(() => {
+        if (version < 1) db.exec(SCHEMA_V1);
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      });
+      migrate();
+    }
+  }
+
+  private async importLegacyJson(): Promise<void> {
+    const db = this.requireDb();
+    const alreadyDone = db.prepare('SELECT 1 FROM meta WHERE key = ?').get(LEGACY_MIGRATION_KEY);
+    if (alreadyDone) return;
+
+    let legacyMatches: unknown[] = [];
+    if (existsSync(this.legacyJsonPath)) {
+      try {
+        const raw = await readFile(this.legacyJsonPath, 'utf8');
+        const parsed = JSON.parse(raw) as { version?: unknown; matches?: unknown };
+        if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.matches)) {
+          throw new Error('Unrecognised matches.json format');
+        }
+        legacyMatches = parsed.matches;
+      } catch (error) {
+        throw new Error(
+          `Could not import legacy ${this.legacyJsonPath}: ${
+            error instanceof Error ? error.message : String(error)
+          }. Move the file aside to start with a fresh library.`,
+        );
+      }
+    }
+
+    const migrate = db.transaction((entries: unknown[]) => {
+      let imported = 0;
+      const exists = db.prepare('SELECT 1 FROM matches WHERE id = ?');
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const id = (entry as { id?: unknown }).id;
+        if (typeof id !== 'string') continue;
+        if (exists.get(id)) continue;
+        try {
+          this.insertMatch(entry as MatchDetail);
+        } catch (error) {
+          throw new Error(
+            `Could not import legacy match ${id}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        imported += 1;
+      }
+      db.prepare(
+        'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      ).run(LEGACY_MIGRATION_KEY, '1');
+      return imported;
+    });
+
+    const imported = migrate(legacyMatches);
+    if (imported > 0) {
+      console.log(`[droplens] Migrated ${imported} matches from legacy matches.json into SQLite.`);
+    }
+  }
+
+  private insertMatch(detail: MatchDetail): void {
+    const db = this.requireDb();
+    this.opponentCache = null;
+    const players: MatchPlayer[] = Array.isArray(detail.players) ? detail.players : [];
+    const hasEliminatedBy = Object.prototype.hasOwnProperty.call(detail, 'eliminatedBy');
+    const hasEliminations = Object.prototype.hasOwnProperty.call(detail, 'eliminations');
+    const legacyPlayers = players.some(
+      (player) => player && !player.isBot && !player.isReplayOwner && !('playerId' in player),
+    )
+      ? 1
+      : 0;
+
+    db.prepare(
+      `INSERT INTO matches (
+        id, imported_at, source_file, fingerprint, played_at, started_at_utc, duration_ms,
+        playlist_json, build_json, map, lobby_json, result_json, owner_json, has_owner,
+        owner_team_index, eliminated_by_json, stats_json, teams_json, eliminations_json,
+        legacy_players, parser_library_version
+      ) VALUES (
+        @id, @importedAt, @sourceFile, @fingerprint, @playedAt, @startedAtUtc, @durationMs,
+        @playlistJson, @buildJson, @map, @lobbyJson, @resultJson, @ownerJson, @hasOwner,
+        @ownerTeamIndex, @eliminatedByJson, @statsJson, @teamsJson, @eliminationsJson,
+        @legacyPlayers, @parserLibraryVersion
+      )`,
+    ).run({
+      id: detail.id,
+      importedAt: detail.importedAt,
+      sourceFile: detail.sourceFile,
+      fingerprint: detail.fingerprint,
+      playedAt: detail.playedAt ?? null,
+      startedAtUtc: detail.startedAtUtc ?? null,
+      durationMs: detail.durationMs ?? 0,
+      playlistJson: JSON.stringify(detail.playlist ?? null),
+      buildJson: JSON.stringify(detail.build ?? null),
+      map: detail.map ?? null,
+      lobbyJson: JSON.stringify(detail.lobby ?? null),
+      resultJson: JSON.stringify(detail.result ?? null),
+      ownerJson: JSON.stringify(detail.owner ?? null),
+      hasOwner: detail.owner ? 1 : 0,
+      ownerTeamIndex: detail.owner?.teamIndex ?? null,
+      eliminatedByJson: hasEliminatedBy ? JSON.stringify(detail.eliminatedBy ?? null) : null,
+      statsJson: JSON.stringify(detail.stats ?? null),
+      teamsJson: JSON.stringify(detail.teams ?? []),
+      eliminationsJson: hasEliminations ? JSON.stringify(detail.eliminations ?? []) : null,
+      legacyPlayers,
+      parserLibraryVersion: detail.parserLibraryVersion ?? 'unknown',
+    });
+
+    const insertPlayer = db.prepare(
+      `INSERT INTO match_players (
+        match_id, position, player_key, name, is_bot, is_replay_owner, player_id, team_index, data_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    players.forEach((player, position) => {
+      const rawPlayerId = (player as MatchPlayer & { playerId?: string | null }).playerId;
+      const playerId =
+        !player.isBot && typeof rawPlayerId === 'string' && rawPlayerId.trim() ? rawPlayerId.trim() : null;
+      insertPlayer.run(
+        detail.id,
+        position,
+        player.id ?? `idx:${position}`,
+        player.name ?? '',
+        player.isBot ? 1 : 0,
+        player.isReplayOwner ? 1 : 0,
+        playerId,
+        player.teamIndex ?? null,
+        JSON.stringify(player),
+      );
+    });
+  }
+
+  private rowToSummary(row: SummaryRow): MatchSummary {
+    return {
+      id: row.id,
+      importedAt: row.imported_at,
+      sourceFile: row.source_file,
+      fingerprint: row.fingerprint,
+      playedAt: row.played_at,
+      startedAtUtc: row.started_at_utc,
+      durationMs: row.duration_ms,
+      playlist: JSON.parse(row.playlist_json),
+      build: JSON.parse(row.build_json),
+      map: row.map,
+      lobby: JSON.parse(row.lobby_json),
+      result: JSON.parse(row.result_json),
+      owner: JSON.parse(row.owner_json),
+      ...(row.eliminated_by_json !== null
+        ? { eliminatedBy: JSON.parse(row.eliminated_by_json) as MatchEliminator | null }
+        : {}),
+      stats: JSON.parse(row.stats_json),
+    } as MatchSummary;
+  }
+
+  private rowToDetail(row: MatchRow, players: MatchPlayer[]): MatchDetail {
+    const summary = this.rowToSummary(row);
+    return {
+      ...summary,
+      players,
+      teams: JSON.parse(row.teams_json),
+      ...(row.eliminations_json !== null ? { eliminations: JSON.parse(row.eliminations_json) } : {}),
+      parserLibraryVersion: row.parser_library_version,
+    } as MatchDetail;
   }
 
   list(): MatchSummary[] {
-    return sortSummaries([...this.matches.values()].map(toSummary));
+    const db = this.requireDb();
+    const rows = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM matches`).all() as SummaryRow[];
+    return sortSummaries(rows.map((row) => this.rowToSummary(row)));
   }
 
   get(id: string): MatchDetail | undefined {
-    return this.matches.get(id);
-  }
-
-  /** All stored match details (including players), for library-wide aggregation. */
-  listDetails(): MatchDetail[] {
-    return [...this.matches.values()];
+    const db = this.requireDb();
+    const row = db.prepare('SELECT * FROM matches WHERE id = ?').get(id) as MatchRow | undefined;
+    if (!row) return undefined;
+    const playerRows = db
+      .prepare('SELECT data_json FROM match_players WHERE match_id = ? ORDER BY position')
+      .all(id) as Array<{ data_json: string }>;
+    const players = playerRows.map((playerRow) => JSON.parse(playerRow.data_json) as MatchPlayer);
+    return this.rowToDetail(row, players);
   }
 
   findByFingerprint(fingerprint: string): MatchDetail | undefined {
-    for (const match of this.matches.values()) {
-      if (match.fingerprint === fingerprint) return match;
+    const db = this.requireDb();
+    const row = db.prepare('SELECT id FROM matches WHERE fingerprint = ?').get(fingerprint) as
+      | { id: string }
+      | undefined;
+    return row ? this.get(row.id) : undefined;
+  }
+
+  /** All stored match details (including players), for maintenance/tests. */
+  listDetails(): MatchDetail[] {
+    const db = this.requireDb();
+    const rows = db.prepare('SELECT * FROM matches ORDER BY rowid').all() as MatchRow[];
+    const playerRows = db
+      .prepare('SELECT match_id, data_json FROM match_players ORDER BY match_id, position')
+      .all() as Array<{ match_id: string; data_json: string }>;
+    const byMatch = new Map<string, MatchPlayer[]>();
+    for (const playerRow of playerRows) {
+      const list = byMatch.get(playerRow.match_id) ?? [];
+      list.push(JSON.parse(playerRow.data_json) as MatchPlayer);
+      byMatch.set(playerRow.match_id, list);
     }
-    return undefined;
+    return rows.map((row) => this.rowToDetail(row, byMatch.get(row.id) ?? []));
+  }
+
+  /**
+   * Frequent real-player opponents via SQL over the indexed match_players
+   * table, then the same aggregation rules as summarizeOpponents().
+   */
+  opponentReport(): OpponentReport {
+    if (this.opponentCache) return this.opponentCache;
+    const db = this.requireDb();
+    const counts = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN legacy_players = 0 THEN 1 ELSE 0 END), 0) AS analyzed,
+           COALESCE(SUM(CASE WHEN legacy_players = 1 THEN 1 ELSE 0 END), 0) AS legacy
+         FROM matches
+         WHERE has_owner = 1`,
+      )
+      .get() as { analyzed: number; legacy: number };
+
+    const encounters = db
+      .prepare(
+        `SELECT matchId, playedAt, importedAt, playerId, name FROM (
+           SELECT
+             m.id AS matchId,
+             m.played_at AS playedAt,
+             m.imported_at AS importedAt,
+             p.player_id AS playerId,
+             p.name AS name,
+             ROW_NUMBER() OVER (PARTITION BY m.id, p.player_id ORDER BY p.position) AS rn
+           FROM matches m
+           JOIN match_players p ON p.match_id = m.id
+           WHERE m.has_owner = 1
+             AND m.legacy_players = 0
+             AND p.is_bot = 0
+             AND p.is_replay_owner = 0
+             AND p.player_id IS NOT NULL
+             AND (m.owner_team_index IS NULL OR p.team_index IS NULL OR p.team_index <> m.owner_team_index)
+         )
+         WHERE rn = 1
+         ORDER BY COALESCE(playedAt, importedAt), matchId, playerId`,
+      )
+      .all() as OpponentEncounter[];
+
+    this.opponentCache = summarizeOpponentEncounters(encounters, counts.analyzed, counts.legacy);
+    return this.opponentCache;
   }
 
   async add(detail: MatchDetail): Promise<void> {
-    this.matches.set(detail.id, detail);
-    await this.persist();
+    this.requireDb();
+    const insert = this.db!.transaction(() => this.insertMatch(detail));
+    insert();
   }
 
   async remove(id: string): Promise<boolean> {
-    const existed = this.matches.delete(id);
-    if (existed) await this.persist();
-    return existed;
-  }
-
-  private persist(): Promise<void> {
-    const snapshot: StoreFile = {
-      version: 1,
-      matches: [...this.matches.values()],
-    };
-    const json = `${JSON.stringify(snapshot, null, 2)}\n`;
-    const tempPath = `${this.filePath}.tmp`;
-
-    // Serialise writes so concurrent imports cannot interleave.
-    const run = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        await mkdir(path.dirname(this.filePath), { recursive: true });
-        await writeFile(tempPath, json, 'utf8');
-        await rename(tempPath, this.filePath);
-      });
-    this.writeChain = run;
-    return run;
+    const db = this.requireDb();
+    const result = db.prepare('DELETE FROM matches WHERE id = ?').run(id);
+    if (result.changes > 0) this.opponentCache = null;
+    return result.changes > 0;
   }
 }

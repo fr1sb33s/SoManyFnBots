@@ -488,64 +488,54 @@ export function toSummary(detail: MatchDetail): MatchSummary {
 }
 
 
+/** One opponent appearance in one match, used by both the pure and SQLite aggregators. */
+export interface OpponentEncounter {
+  matchId: string;
+  playedAt: string | null;
+  importedAt: string;
+  playerId: string;
+  name: string;
+}
+
 /**
- * Aggregates the most frequent real-player opponents across a library of
- * matches. Opponents are keyed by their persistent player ID (never by display
- * name), counted once per match, and teammates of that match's replay owner are
- * excluded. Matches stored before player IDs were tracked are reported
- * separately instead of being guessed at from names.
+ * Aggregates pre-resolved opponent encounters into the frequent-opponents
+ * report. Each encounter is already deduped per match and filtered to real,
+ * non-teammate opponents by the caller.
  */
-export function summarizeOpponents(details: MatchDetail[]): OpponentReport {
+export function summarizeOpponentEncounters(
+  encounters: OpponentEncounter[],
+  analyzedMatches: number,
+  legacyMatches: number,
+): OpponentReport {
   interface Aggregate extends FrequentOpponent {
     lastTime: number;
   }
 
   const byPlayerId = new Map<string, Aggregate>();
-  let analyzedMatches = 0;
-  let legacyMatches = 0;
-
-  for (const match of details) {
-    if (!match.owner) continue;
-
-    const realNonOwners = match.players.filter((player) => !player.isBot && !player.isReplayOwner);
-    const isLegacy = realNonOwners.some((player) => !('playerId' in player));
-    if (isLegacy) {
-      legacyMatches += 1;
+  for (const encounter of encounters) {
+    const playerId = encounter.playerId.trim();
+    if (!playerId) continue;
+    const lastSeen = encounter.playedAt ?? encounter.importedAt ?? null;
+    const lastTime = timeValue(encounter);
+    const existing = byPlayerId.get(playerId);
+    if (!existing) {
+      byPlayerId.set(playerId, {
+        playerId,
+        name: encounter.name,
+        matches: 1,
+        lastSeen,
+        lastMatchId: encounter.matchId,
+        lastTime,
+      });
       continue;
     }
-    analyzedMatches += 1;
 
-    const ownerTeam = match.owner.teamIndex;
-    const seenInMatch = new Set<string>();
-    const lastSeen = match.playedAt ?? match.importedAt ?? null;
-    const lastTime = timeValue(match);
-
-    for (const player of realNonOwners) {
-      const playerId = player.playerId?.trim();
-      if (!playerId || seenInMatch.has(playerId)) continue;
-      if (ownerTeam !== null && player.teamIndex !== null && player.teamIndex === ownerTeam) continue;
-      seenInMatch.add(playerId);
-
-      const existing = byPlayerId.get(playerId);
-      if (!existing) {
-        byPlayerId.set(playerId, {
-          playerId,
-          name: player.name,
-          matches: 1,
-          lastSeen,
-          lastMatchId: match.id,
-          lastTime,
-        });
-        continue;
-      }
-
-      existing.matches += 1;
-      if (lastTime >= existing.lastTime) {
-        existing.name = player.name;
-        existing.lastSeen = lastSeen;
-        existing.lastMatchId = match.id;
-        existing.lastTime = lastTime;
-      }
+    existing.matches += 1;
+    if (lastTime >= existing.lastTime) {
+      existing.name = encounter.name;
+      existing.lastSeen = lastSeen;
+      existing.lastMatchId = encounter.matchId;
+      existing.lastTime = lastTime;
     }
   }
 
@@ -562,6 +552,49 @@ export function summarizeOpponents(details: MatchDetail[]): OpponentReport {
   return { opponents, analyzedMatches, legacyMatches };
 }
 
+/**
+ * Aggregates the most frequent real-player opponents from full match details.
+ * Opponents are keyed by their persistent player ID (never by display name),
+ * counted once per match, and teammates of that match's replay owner are
+ * excluded. Matches stored before player IDs were tracked are reported
+ * separately instead of being guessed at from names.
+ */
+export function summarizeOpponents(details: MatchDetail[]): OpponentReport {
+  const encounters: OpponentEncounter[] = [];
+  let analyzedMatches = 0;
+  let legacyMatches = 0;
+
+  for (const match of details) {
+    if (!match.owner) continue;
+
+    const realNonOwners = match.players.filter((player) => !player.isBot && !player.isReplayOwner);
+    const isLegacy = realNonOwners.some((player) => !('playerId' in player));
+    if (isLegacy) {
+      legacyMatches += 1;
+      continue;
+    }
+    analyzedMatches += 1;
+
+    const ownerTeam = match.owner.teamIndex;
+    const seenInMatch = new Set<string>();
+    for (const player of realNonOwners) {
+      const playerId = player.playerId?.trim();
+      if (!playerId || seenInMatch.has(playerId)) continue;
+      if (ownerTeam !== null && player.teamIndex !== null && player.teamIndex === ownerTeam) continue;
+      seenInMatch.add(playerId);
+      encounters.push({
+        matchId: match.id,
+        playedAt: match.playedAt ?? null,
+        importedAt: match.importedAt,
+        playerId,
+        name: player.name,
+      });
+    }
+  }
+
+  return summarizeOpponentEncounters(encounters, analyzedMatches, legacyMatches);
+}
+
 /** Newest first, by when the match was played; falls back to import time. */
 export function sortSummaries<T extends MatchSummary>(matches: T[]): T[] {
   return [...matches].sort((a, b) => {
@@ -572,7 +605,7 @@ export function sortSummaries<T extends MatchSummary>(matches: T[]): T[] {
   });
 }
 
-function timeValue(match: MatchSummary): number {
+function timeValue(match: { playedAt: string | null; importedAt: string }): number {
   const played = match.playedAt ? Date.parse(match.playedAt) : Number.NaN;
   if (Number.isFinite(played)) return played;
   const imported = Date.parse(match.importedAt);

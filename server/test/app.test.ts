@@ -13,6 +13,7 @@ import { makeElimination, makePlayer, makeRawPayload } from './helpers.js';
 interface TestServer {
   baseUrl: string;
   dataDir: string;
+  store: MatchStore;
   close: () => Promise<void>;
 }
 
@@ -29,7 +30,7 @@ class FakeDecoder implements ReplayDecoder {
 
 async function startServer(decoder: FakeDecoder): Promise<TestServer> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'droplens-test-'));
-  const store = new MatchStore(path.join(dataDir, 'matches.json'));
+  const store = new MatchStore(path.join(dataDir, 'droplens.db'));
   await store.init();
   const app = createApp({ store, decoder, dataDir });
   const server: Server = await new Promise((resolve) => {
@@ -39,8 +40,10 @@ async function startServer(decoder: FakeDecoder): Promise<TestServer> {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     dataDir,
+    store,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.close();
       await rm(dataDir, { recursive: true, force: true });
     },
   };
@@ -196,10 +199,11 @@ describe('DropLens API', () => {
     const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     const created = (await first.json()) as { match: { id: string } };
 
-    const store = new MatchStore(path.join(server.dataDir, 'matches.json'));
+    const store = new MatchStore(path.join(server.dataDir, 'droplens.db'));
     await store.init();
     expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
     expect(store.get(created.match.id)?.players).toHaveLength(5);
+    store.close();
   });
 
   it('serves frequent real-player opponents aggregated by player ID', async () => {
