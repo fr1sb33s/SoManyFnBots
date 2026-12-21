@@ -16,7 +16,7 @@ export function OnboardingCard() {
       </div>
       <h2>Drop your Fortnite replays here</h2>
       <p>
-        Drag in one or more <code>.replay</code> files, or pick them from Fortnite&apos;s Demos folder. DropLens decodes
+        Drag in one or more <code>.replay</code> files, or pick them from Fortnite&apos;s Demos folder. So Many Fn Bots decodes
         each match locally in about a second and shows you exactly who was in the lobby.
       </p>
 

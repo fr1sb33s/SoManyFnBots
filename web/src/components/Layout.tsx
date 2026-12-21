@@ -104,10 +104,10 @@ export function Layout() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <NavLink to="/" className="brand" aria-label="DropLens dashboard">
+        <NavLink to="/" className="brand" aria-label="So Many Fn Bots dashboard">
           <LogoMark />
           <span className="brand-word">
-            Drop<span className="brand-lens">Lens</span>
+            So Many <span className="brand-accent">Fn Bots</span>
           </span>
         </NavLink>
 
@@ -138,7 +138,7 @@ export function Layout() {
           </div>
           <p>
             {loadError
-              ? 'Could not reach the local DropLens server. Start it with npm run dev.'
+              ? 'Could not reach the local So Many Fn Bots server. Start it with npm run dev.'
               : 'Replays are decoded on this machine and never leave it.'}
           </p>
         </div>

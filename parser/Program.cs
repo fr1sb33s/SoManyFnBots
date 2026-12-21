@@ -4,7 +4,7 @@ using FortniteReplayReader.Models;
 using FortniteReplayReader.Models.Events;
 using Unreal.Core.Models.Enums;
 
-// DropLens replay decoder.
+// So Many Fn Bots replay decoder.
 //
 // Reads one .replay file and writes a trimmed JSON snapshot to stdout. The
 // heavy lifting (decompression, decryption, network field exports, events) is

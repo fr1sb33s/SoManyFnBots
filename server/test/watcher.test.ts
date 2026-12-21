@@ -36,9 +36,9 @@ async function writeReplay(filePath: string, content: string, mtimeMs: number): 
 }
 
 async function withWatchDir<T>(fn: (paths: { base: string; watchDir: string; dbPath: string }) => Promise<T>): Promise<T> {
-  const base = await mkdtemp(path.join(os.tmpdir(), 'droplens-watch-'));
+  const base = await mkdtemp(path.join(os.tmpdir(), 'smfb-watch-'));
   const watchDir = path.join(base, 'watch');
-  const dbPath = path.join(base, 'droplens.db');
+  const dbPath = path.join(base, 'so-many-fn-bots.db');
   const { mkdir } = await import('node:fs/promises');
   await mkdir(watchDir, { recursive: true });
   try {

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { sortSummaries, summarizeOpponentEncounters, type OpponentEncounter } from './analyze.js';
@@ -167,7 +167,7 @@ type SummaryRow = Pick<
 >;
 
 /**
- * SQLite-backed match library (data/droplens.db).
+ * SQLite-backed match library (data/so-many-fn-bots.db).
  *
  * Everything lives in one local database file: summary fields are columns,
  * nested objects are JSON columns, and tracked players are also normalised into
@@ -189,8 +189,23 @@ export class MatchStore {
     this.legacyJsonPath = legacyJsonPath ?? path.join(path.dirname(dbPath), 'matches.json');
   }
 
+  /** Renames a pre-rename data/droplens.db (and WAL sidecars) to the new filename once. */
+  private async migrateLegacyDatabaseFile(): Promise<void> {
+    const legacyPath = path.join(path.dirname(this.dbPath), 'droplens.db');
+    if (legacyPath === this.dbPath || existsSync(this.dbPath) || !existsSync(legacyPath)) return;
+    await rename(legacyPath, this.dbPath);
+    for (const suffix of ['-wal', '-shm']) {
+      const legacySidecar = `${legacyPath}${suffix}`;
+      if (existsSync(legacySidecar)) {
+        await rename(legacySidecar, `${this.dbPath}${suffix}`).catch(() => undefined);
+      }
+    }
+    console.log(`[smfb] Renamed legacy ${legacyPath} to ${this.dbPath}.`);
+  }
+
   async init(): Promise<void> {
     await mkdir(path.dirname(this.dbPath), { recursive: true });
+    await this.migrateLegacyDatabaseFile();
     const db = new Database(this.dbPath);
     this.db = db;
     try {
@@ -224,7 +239,7 @@ export class MatchStore {
     const version = Number(db.pragma('user_version', { simple: true }) ?? 0);
     if (version > SCHEMA_VERSION) {
       throw new Error(
-        `This library uses SQLite schema v${version}, but this DropLens build only understands v${SCHEMA_VERSION}. Upgrade DropLens or move the database aside.`,
+        `This library uses SQLite schema v${version}, but this So Many Fn Bots build only understands v${SCHEMA_VERSION}. Upgrade So Many Fn Bots or move the database aside.`,
       );
     }
     if (version < SCHEMA_VERSION) {
@@ -290,7 +305,7 @@ export class MatchStore {
 
     const imported = migrate(legacyMatches);
     if (imported > 0) {
-      console.log(`[droplens] Migrated ${imported} matches from legacy matches.json into SQLite.`);
+      console.log(`[smfb] Migrated ${imported} matches from legacy matches.json into SQLite.`);
     }
   }
 

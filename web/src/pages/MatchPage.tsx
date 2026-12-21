@@ -74,8 +74,8 @@ export function MatchPage() {
             : match.result.placement !== null
               ? `#${match.result.placement} finish`
               : match.playlist.label
-        } · DropLens`
-      : 'Match report · DropLens',
+        } · So Many Fn Bots`
+      : 'Match report · So Many Fn Bots',
   );
 
   useEffect(() => {
@@ -118,7 +118,7 @@ export function MatchPage() {
   const handleDelete = async () => {
     if (!match) return;
     const confirmed = window.confirm(
-      'Delete this match from your DropLens library? The original .replay file is not touched.',
+      'Delete this match from your So Many Fn Bots library? The original .replay file is not touched.',
     );
     if (!confirmed) return;
 

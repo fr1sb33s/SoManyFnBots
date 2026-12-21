@@ -32,8 +32,8 @@ class FakeDecoder implements ReplayDecoder {
 const TEST_UPLOAD_VERSION = 7;
 
 async function startServer(decoder: FakeDecoder, uploadVersion = TEST_UPLOAD_VERSION): Promise<TestServer> {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'droplens-test-'));
-  const store = new MatchStore(path.join(dataDir, 'droplens.db'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'smfb-test-'));
+  const store = new MatchStore(path.join(dataDir, 'so-many-fn-bots.db'));
   await store.init();
   const app = createApp({ store, decoder, dataDir, uploadVersion });
   const server: Server = await new Promise((resolve) => {
@@ -58,7 +58,7 @@ function replayForm(filename = 'match.replay', bytes = Buffer.from('not a real r
   return form;
 }
 
-describe('DropLens API', () => {
+describe('So Many Fn Bots API', () => {
   let decoder: FakeDecoder;
   let server: TestServer;
 
@@ -74,7 +74,7 @@ describe('DropLens API', () => {
   it('starts empty and reports health', async () => {
     const health = await fetch(`${server.baseUrl}/api/health`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toMatchObject({ ok: true, name: 'droplens' });
+    expect(await health.json()).toMatchObject({ ok: true, name: 'so-many-fn-bots' });
 
     const list = await fetch(`${server.baseUrl}/api/matches`);
     expect(await list.json()).toEqual({ matches: [] });
@@ -150,7 +150,7 @@ describe('DropLens API', () => {
     const firstBody = (await first.json()) as { match: { id: string; uploadVersion: number } };
 
     // Simulate a record decoded by an older upload version (e.g. before a field was added).
-    const rawDb = new Database(path.join(server.dataDir, 'droplens.db'));
+    const rawDb = new Database(path.join(server.dataDir, 'so-many-fn-bots.db'));
     rawDb.prepare('UPDATE matches SET upload_version = ? WHERE id = ?').run(2, firstBody.match.id);
     rawDb.close();
 
@@ -251,7 +251,7 @@ describe('DropLens API', () => {
     const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     const created = (await first.json()) as { match: { id: string } };
 
-    const store = new MatchStore(path.join(server.dataDir, 'droplens.db'));
+    const store = new MatchStore(path.join(server.dataDir, 'so-many-fn-bots.db'));
     await store.init();
     expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
     expect(store.get(created.match.id)?.players).toHaveLength(5);

@@ -24,7 +24,7 @@ export const DEFAULT_DECODE_TIMEOUT_MS = 30_000;
  * Finds the `dotnet` executable.
  *
  * Resolution order:
- * 1. `DROPLENS_DOTNET` (explicit override, full path)
+ * 1. `SMFB_DOTNET` (explicit override, full path; legacy `DROPLENS_DOTNET` still accepted)
  * 2. `DOTNET_ROOT` (dotnet-install.sh style installs)
  * 3. Well-known install folders: `~/.dotnet`, then system-wide locations
  *    (`/usr/share/dotnet`, `/usr/local/share/dotnet`, …) or Program Files on Windows
@@ -41,7 +41,7 @@ export function resolveDotnetPath(
 ): string {
   const exeName = platform === 'win32' ? 'dotnet.exe' : 'dotnet';
 
-  const explicit = env.DROPLENS_DOTNET?.trim();
+  const explicit = env.SMFB_DOTNET?.trim() || env.DROPLENS_DOTNET?.trim();
   if (explicit) return explicit;
 
   const roots: string[] = [];
@@ -146,7 +146,7 @@ export class DotnetReplayDecoder implements ReplayDecoder {
         if (error.code === 'ENOENT') {
           fail(
             new ReplayDecodeError(
-              'The .NET runtime was not found (looked on PATH and in the usual install folders such as ~/.dotnet and /usr/share/dotnet). Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server, or set DROPLENS_DOTNET to the full path of dotnet.',
+              'The .NET runtime was not found (looked on PATH and in the usual install folders such as ~/.dotnet and /usr/share/dotnet). Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server, or set SMFB_DOTNET to the full path of dotnet.',
             ),
           );
           return;

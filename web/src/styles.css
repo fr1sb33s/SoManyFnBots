@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DropLens — design tokens
+   So Many Fn Bots — design tokens
    ========================================================================== */
 
 :root {
@@ -171,14 +171,14 @@ code {
 }
 
 .brand-word {
-  font-size: 22px;
+  font-size: 17.5px;
   font-weight: 800;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
   line-height: 1;
   white-space: nowrap;
 }
 
-.brand-lens {
+.brand-accent {
   color: var(--accent);
 }
 
@@ -3058,7 +3058,7 @@ h2 {
   }
 
   .brand-word {
-    font-size: 19px;
+    font-size: 15.5px;
   }
 
   .nav {
@@ -3215,6 +3215,15 @@ h2 {
 
   .sidebar {
     padding: 10px 12px;
+  }
+
+  .brand {
+    margin-right: 4px;
+    gap: 6px;
+  }
+
+  .brand-word {
+    font-size: 13px;
   }
 
   .nav-text {

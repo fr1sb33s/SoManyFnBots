@@ -12,15 +12,26 @@ const existsIn =
 const homeDotnet = path.join('/home/tester', '.dotnet', 'dotnet');
 
 describe('resolveDotnetPath', () => {
-  it('prefers an explicit DROPLENS_DOTNET override', () => {
+  it('prefers an explicit SMFB_DOTNET override', () => {
     expect(
       resolveDotnetPath(
-        { DROPLENS_DOTNET: '/custom/dotnet', DOTNET_ROOT: '/other' },
+        { SMFB_DOTNET: '/custom/dotnet', DOTNET_ROOT: '/other' },
         'linux',
         '/home/tester',
         existsIn('/custom/dotnet', '/other/dotnet', homeDotnet, '/usr/share/dotnet/dotnet'),
       ),
     ).toBe('/custom/dotnet');
+  });
+
+  it('still accepts the legacy DROPLENS_DOTNET variable as a fallback', () => {
+    expect(
+      resolveDotnetPath(
+        { DROPLENS_DOTNET: '/legacy/dotnet' },
+        'linux',
+        '/home/tester',
+        existsIn('/legacy/dotnet', homeDotnet),
+      ),
+    ).toBe('/legacy/dotnet');
   });
 
   it('uses DOTNET_ROOT before home and system locations', () => {
@@ -73,7 +84,7 @@ describe('resolveDotnetPath', () => {
   it('ignores blank env values', () => {
     expect(
       resolveDotnetPath(
-        { DROPLENS_DOTNET: '   ', DOTNET_ROOT: '  ' },
+        { SMFB_DOTNET: '   ', DOTNET_ROOT: '  ' },
         'linux',
         '/home/tester',
         existsIn(homeDotnet),
@@ -84,7 +95,7 @@ describe('resolveDotnetPath', () => {
 
 describe('DotnetReplayDecoder', () => {
   it('stops a hung decoder after the timeout and reports a readable error', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'droplens-decoder-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'smfb-decoder-'));
     try {
       // Use Node itself as a stand-in for dotnet: this script never exits.
       const hangingScript = path.join(dir, 'hang.js');
@@ -108,7 +119,7 @@ describe('DotnetReplayDecoder', () => {
   });
 
   it('parses the decoder JSON output when the child exits cleanly', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'droplens-decoder-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'smfb-decoder-'));
     try {
       const okScript = path.join(dir, 'ok.js');
       const replayPath = path.join(dir, 'ok.replay');

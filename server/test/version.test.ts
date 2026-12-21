@@ -18,7 +18,7 @@ describe('upload version files', () => {
   });
 
   it('loads versions.txt from disk', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'droplens-version-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'smfb-version-'));
     try {
       const file = path.join(dir, 'versions.txt');
       await writeFile(file, '12\n', 'utf8');

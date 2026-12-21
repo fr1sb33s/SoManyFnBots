@@ -14,7 +14,7 @@ import { formatCount, formatPercent, formatPlayedAt, formatSeenDate, formatTotal
 import type { FavoritePlayer, OpponentReport } from '../types';
 
 export function DashboardPage() {
-  useTitle('Dashboard · DropLens');
+  useTitle('Dashboard · So Many Fn Bots');
   const { matches, loadError, refresh, pickFiles } = useMatches();
   const [opponentReport, setOpponentReport] = useState<OpponentReport | null>(null);
   const [opponentError, setOpponentError] = useState<string | null>(null);

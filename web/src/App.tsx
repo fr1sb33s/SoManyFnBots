@@ -15,7 +15,7 @@ function NotFoundPage() {
           <Search size={22} />
         </div>
         <h2>Page not found</h2>
-        <p>That page does not exist in DropLens.</p>
+        <p>That page does not exist in So Many Fn Bots.</p>
         <Link to="/" className="btn btn-primary">
           Back to dashboard
         </Link>

@@ -56,7 +56,7 @@ export function ErrorState({ title = 'Could not load your library', message, onR
       </div>
       <h2>{title}</h2>
       <p>{message}</p>
-      <p className="state-hint">Make sure the local DropLens server is running (npm run dev), then try again.</p>
+      <p className="state-hint">Make sure the local So Many Fn Bots server is running (npm run dev), then try again.</p>
       {onRetry && (
         <button type="button" className="btn" onClick={onRetry}>
           <RefreshCw size={15} aria-hidden="true" />

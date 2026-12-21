@@ -6,7 +6,7 @@ interface LobbyBarProps {
 }
 
 /**
- * The signature element of DropLens: a single bar that shows how many real
+ * The signature element of So Many Fn Bots: a single bar that shows how many real
  * players and how many bots were in the lobby, with both counts always visible.
  */
 export function LobbyBar({ real, bots }: LobbyBarProps) {

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { makeElimination, makeRawPayload } from './helpers.js';
 const meta = { sourceFile: 'match.replay', fileHash: 'abc123', now: '2026-01-16T10:00:00.000Z', uploadVersion: 1 };
 
 async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'droplens-store-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'smfb-store-'));
   try {
     return await fn(dir);
   } finally {
@@ -26,7 +27,7 @@ function newDetail(overrides: Parameters<typeof makeRawPayload>[0] = {}): MatchD
 describe('MatchStore (SQLite)', () => {
   it('stores full match details in SQLite and reloads them after reopen', async () => {
     await withTempDir(async (dir) => {
-      const dbPath = path.join(dir, 'droplens.db');
+      const dbPath = path.join(dir, 'so-many-fn-bots.db');
       const detail = newDetail({ eliminations: [makeElimination({ eliminatedId: 'RIVAL' })] });
 
       const first = new MatchStore(dbPath);
@@ -49,6 +50,28 @@ describe('MatchStore (SQLite)', () => {
     });
   });
 
+  it('renames a pre-rename droplens.db (and its data) to the new database filename on init', async () => {
+    await withTempDir(async (dir) => {
+      const legacyPath = path.join(dir, 'droplens.db');
+      const newPath = path.join(dir, 'so-many-fn-bots.db');
+      const detail = newDetail();
+
+      const oldStore = new MatchStore(legacyPath);
+      await oldStore.init();
+      await oldStore.add(detail);
+      oldStore.close();
+      expect(existsSync(legacyPath)).toBe(true);
+
+      const renamed = new MatchStore(newPath);
+      await renamed.init();
+      expect(existsSync(legacyPath)).toBe(false);
+      expect(existsSync(newPath)).toBe(true);
+      expect(renamed.list().map((m) => m.id)).toEqual([detail.id]);
+      expect(renamed.get(detail.id)).toEqual(detail);
+      renamed.close();
+    });
+  });
+
   it('migrates a legacy matches.json once, preserving old record shapes and not resurrecting deleted matches', async () => {
     await withTempDir(async (dir) => {
       const legacy = newDetail();
@@ -64,7 +87,7 @@ describe('MatchStore (SQLite)', () => {
       const legacyRaw = JSON.stringify({ version: 1, matches: [legacy] }, null, 2);
       await writeFile(legacyPath, legacyRaw, 'utf8');
 
-      const dbPath = path.join(dir, 'droplens.db');
+      const dbPath = path.join(dir, 'so-many-fn-bots.db');
       const first = new MatchStore(dbPath);
       await first.init();
       expect(first.list().map((m) => m.id)).toEqual([legacy.id]);
@@ -94,7 +117,7 @@ describe('MatchStore (SQLite)', () => {
 
   it('migrates an existing schema v1 SQLite library by adding upload_version = 0', async () => {
     await withTempDir(async (dir) => {
-      const dbPath = path.join(dir, 'droplens.db');
+      const dbPath = path.join(dir, 'so-many-fn-bots.db');
       const v1 = new Database(dbPath);
       v1.exec(`
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -190,7 +213,7 @@ describe('MatchStore (SQLite)', () => {
   it('refuses to start when a legacy matches.json is malformed', async () => {
     await withTempDir(async (dir) => {
       await writeFile(path.join(dir, 'matches.json'), '{not valid json', 'utf8');
-      const store = new MatchStore(path.join(dir, 'droplens.db'));
+      const store = new MatchStore(path.join(dir, 'so-many-fn-bots.db'));
       await expect(store.init()).rejects.toThrow(/Could not import legacy/);
     });
   });

@@ -1,23 +1,23 @@
 services:
-  droplens:
+  so-many-fn-bots:
     build: .
-    image: droplens:local
-    container_name: droplens
+    image: so-many-fn-bots:local
+    container_name: so-many-fn-bots
     ports:
-      # Bound to host loopback only: DropLens stays local to this machine.
+      # Bound to host loopback only: So Many Fn Bots stays local to this machine.
       - "127.0.0.1:8787:8787"
     environment:
       # Poll the mounted Fortnite Demos folder and import finished replays.
-      DROPLENS_WATCH_DIR: /watch
-      DROPLENS_WATCH_INTERVAL_MS: "60000"
-      DROPLENS_WATCH_SETTLE_MS: "30000"
+      SMFB_WATCH_DIR: /watch
+      SMFB_WATCH_INTERVAL_MS: "60000"
+      SMFB_WATCH_SETTLE_MS: "30000"
     volumes:
       # Bind mount the host data folder instead of a managed Docker volume.
-      # SQLite also keeps -wal/-shm sidecar files beside droplens.db, so the
+      # SQLite also keeps -wal/-shm sidecar files beside so-many-fn-bots.db, so the
       # whole folder is mounted rather than a single database file.
       - ./data:/app/data
       # Read-only mount of Fortnite's replay folder (set FORTNITE_DEMOS_DIR in
-      # .env). DropLens only reads from /watch and never deletes replay files.
+      # .env). So Many Fn Bots only reads from /watch and never deletes replay files.
       - type: bind
         source: ${FORTNITE_DEMOS_DIR:-./data/demos}
         target: /watch

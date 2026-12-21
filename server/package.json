@@ -1,5 +1,5 @@
 {
-  "name": "@droplens/server",
+  "name": "@so-many-fn-bots/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",

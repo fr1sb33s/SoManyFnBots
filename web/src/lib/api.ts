@@ -31,7 +31,7 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(input, init);
   } catch {
-    throw new ApiError('Could not reach the local DropLens server. Is it still running?', 0, 'NETWORK');
+    throw new ApiError('Could not reach the local So Many Fn Bots server. Is it still running?', 0, 'NETWORK');
   }
   return readResponse<T>(response);
 }

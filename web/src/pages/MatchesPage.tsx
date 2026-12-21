@@ -32,7 +32,7 @@ function matchesQuery(match: MatchSummary, query: string): boolean {
 }
 
 export function MatchesPage() {
-  useTitle('Matches · DropLens');
+  useTitle('Matches · So Many Fn Bots');
   const { matches, loadError, refresh, pickFiles } = useMatches();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');

@@ -70,7 +70,7 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, name: 'droplens', version: '0.1.0' });
+    res.json({ ok: true, name: 'so-many-fn-bots', version: '0.1.0' });
   });
 
   app.get('/api/matches', (_req, res) => {
@@ -211,7 +211,7 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
       res
         .status(503)
         .type('text/plain')
-        .send('DropLens API is running, but the web app has not been built yet. Run "npm run build" or use "npm run dev".');
+        .send('So Many Fn Bots API is running, but the web app has not been built yet. Run "npm run build" or use "npm run dev".');
     });
   }
 
@@ -235,7 +235,7 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
       return;
     }
 
-    console.error('[droplens] Unhandled error:', error);
+    console.error('[smfb] Unhandled error:', error);
     res.status(500).json({
       error: { code: 'INTERNAL_ERROR', message: 'Something went wrong on the local server. Check the terminal for details.' },
     });

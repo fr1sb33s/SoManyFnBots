@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# DropLens — self-contained image with the .NET 10 runtime and Node.js 22.
+# So Many Fn Bots — self-contained image with the .NET 10 runtime and Node.js 22.
 #
-#   docker build -t droplens .
-#   docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/data:/app/data" droplens
+#   docker build -t so-many-fn-bots .
+#   docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/data:/app/data" so-many-fn-bots
 #
 # The API listens on 0.0.0.0 *inside* the container (required for port
 # publishing); publish it to 127.0.0.1 only so it stays local to your machine.
@@ -73,7 +73,7 @@ RUN apt-get update \
 ENV NODE_ENV=production \
     PORT=8787 \
     HOST=0.0.0.0 \
-    DROPLENS_DATA_DIR=/app/data \
+    SMFB_DATA_DIR=/app/data \
     DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1
@@ -90,7 +90,7 @@ COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net1
 COPY --chown=node:node server/package.json ./server/package.json
 COPY --chown=node:node versions.txt ./versions.txt
 
-# The SQLite library (data/droplens.db), a legacy data/matches.json for one-time
+# The SQLite library (data/so-many-fn-bots.db), a legacy data/matches.json for one-time
 # migration, and temporary uploads live here. Bind-mount a host folder on
 # /app/data (e.g. -v "$PWD/data:/app/data" or compose's ./data:/app/data) to
 # keep your library across container rebuilds.

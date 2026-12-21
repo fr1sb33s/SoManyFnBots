@@ -1,5 +1,5 @@
 {
-  "name": "droplens",
+  "name": "so-many-fn-bots",
   "version": "0.1.0",
   "private": true,
   "description": "Local-first Fortnite replay analyzer: decode .replay files and see who was really in your lobby.",
