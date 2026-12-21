@@ -22,6 +22,8 @@ export interface BuildMatchMeta {
   sourceFile: string;
   fileHash: string;
   now: string;
+  /** Current upload/analysis version from versions.txt. */
+  uploadVersion: number;
 }
 
 export function sha256Hex(input: string | Buffer): string {
@@ -454,6 +456,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     importedAt: meta.now,
     sourceFile: meta.sourceFile,
     fingerprint,
+    uploadVersion: meta.uploadVersion,
     playedAt: replay.timestamp ?? replay.startedAtUtc ?? null,
     startedAtUtc: replay.startedAtUtc ?? null,
     durationMs: Math.max(0, replay.durationMs ?? 0),

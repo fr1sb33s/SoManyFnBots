@@ -12,7 +12,7 @@ import {
 import type { RawPlayer } from '../src/types.js';
 import { makeElimination, makePlayer, makeRawPayload } from './helpers.js';
 
-const meta = { sourceFile: 'match.replay', fileHash: 'abc123', now: '2026-01-16T10:00:00.000Z' };
+const meta = { sourceFile: 'match.replay', fileHash: 'abc123', now: '2026-01-16T10:00:00.000Z', uploadVersion: 3 };
 
 describe('formatPlaylist', () => {
   it('recognises Zero Build squads and drops seasonal flavour tokens', () => {
@@ -76,6 +76,7 @@ describe('buildMatch', () => {
     expect(match.owner).toMatchObject({ name: 'Recorder', placement: 1, teamIndex: 3, kills: 5 });
     expect(match.result).toEqual({ placement: 1, eliminations: 5, victory: true });
     expect(match.playlist.label).toBe('Zero Build · Squads');
+    expect(match.uploadVersion).toBe(3);
     expect(match.build.release).toBe('32.00');
     expect(match.playedAt).toBe('2026-01-15T20:30:00.000');
     expect(match.sourceFile).toBe('match.replay');

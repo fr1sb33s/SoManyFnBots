@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { DEFAULT_DECODE_TIMEOUT_MS, DotnetReplayDecoder, resolveDotnetPath } from './parser.js';
 import { MatchStore } from './store.js';
+import { loadUploadVersion, UPLOAD_VERSION_FILE } from './version.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // server/src (dev via tsx) and server/dist (build) are both two levels below the repo root.
@@ -34,11 +35,24 @@ const parserDll = process.env.DROPLENS_PARSER_DLL
 
 const webDist = path.join(rootDir, 'web', 'dist');
 
+const versionsPath = path.join(rootDir, UPLOAD_VERSION_FILE);
+let uploadVersion: number;
+try {
+  uploadVersion = await loadUploadVersion(versionsPath);
+} catch (error) {
+  console.error(
+    `[droplens] Could not read the upload version from ${versionsPath}: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+  process.exit(1);
+}
+
 const store = new MatchStore(path.join(dataDir, 'droplens.db'));
 await store.init();
 
 const decoder = new DotnetReplayDecoder(dotnetPath, parserDll, decodeTimeoutMs);
-const app = createApp({ store, decoder, dataDir, webDist });
+const app = createApp({ store, decoder, dataDir, webDist, uploadVersion });
 
 const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? '127.0.0.1';
@@ -70,6 +84,7 @@ const server = app.listen(port, host, () => {
   console.log(`\n  DropLens is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   console.log(`  Data folder: ${dataDir}`);
   console.log(`  Library database: ${path.join(dataDir, 'droplens.db')}`);
+  console.log(`  Upload version: ${uploadVersion} (${versionsPath})`);
   console.log(`  Decoder runtime: ${dotnetPath}\n`);
 });
 

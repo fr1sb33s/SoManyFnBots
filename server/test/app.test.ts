@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
 import { createApp } from '../src/app.js';
 import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
 import { MatchStore } from '../src/store.js';
@@ -28,11 +29,13 @@ class FakeDecoder implements ReplayDecoder {
   }
 }
 
-async function startServer(decoder: FakeDecoder): Promise<TestServer> {
+const TEST_UPLOAD_VERSION = 7;
+
+async function startServer(decoder: FakeDecoder, uploadVersion = TEST_UPLOAD_VERSION): Promise<TestServer> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'droplens-test-'));
   const store = new MatchStore(path.join(dataDir, 'droplens.db'));
   await store.init();
-  const app = createApp({ store, decoder, dataDir });
+  const app = createApp({ store, decoder, dataDir, uploadVersion });
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -85,6 +88,7 @@ describe('DropLens API', () => {
     expect(response.status).toBe(201);
     const result = (await response.json()) as { match: any; duplicate: boolean };
     expect(result.duplicate).toBe(false);
+    expect(result.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
     expect(result.match).toMatchObject({
       sourceFile: 'match.replay',
       playlist: { label: 'Zero Build · Squads' },
@@ -107,27 +111,75 @@ describe('DropLens API', () => {
     const detailRes = await fetch(`${server.baseUrl}/api/matches/${result.match.id}`);
     expect(detailRes.status).toBe(200);
     const detail = (await detailRes.json()) as { match: any };
+    expect(detail.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
     expect(detail.match.players).toHaveLength(5);
     expect(detail.match.players.filter((p: any) => p.isBot)).toHaveLength(2);
     expect(detail.match.teams).toHaveLength(2);
   });
 
-  it('treats re-importing the same match as a duplicate', async () => {
+  it('treats re-importing the same match at the same upload version as a duplicate', async () => {
     const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     expect(first.status).toBe(201);
-    const firstBody = (await first.json()) as { match: { id: string } };
+    const firstBody = (await first.json()) as { match: { id: string; uploadVersion: number } };
+    expect(firstBody.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
 
+    // Different decoded output with the same fingerprint must NOT replace a current-version record.
+    decoder.payload = makeRawPayload({ stats: { ...makeRawPayload().stats!, eliminations: 99 } });
     const second = await fetch(`${server.baseUrl}/api/matches/import`, {
       method: 'POST',
       body: replayForm('renamed.replay', Buffer.from('different bytes, same session')),
     });
     expect(second.status).toBe(200);
-    const secondBody = (await second.json()) as { match: { id: string }; duplicate: boolean };
+    const secondBody = (await second.json()) as { match: { id: string }; duplicate: boolean; reparsed?: boolean };
     expect(secondBody.duplicate).toBe(true);
+    expect(secondBody.reparsed).toBeUndefined();
     expect(secondBody.match.id).toBe(firstBody.match.id);
+
+    const detail = (await (await fetch(`${server.baseUrl}/api/matches/${firstBody.match.id}`)).json()) as { match: any };
+    expect(detail.match.result.eliminations).toBe(5);
+    expect(detail.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
 
     const list = await (await fetch(`${server.baseUrl}/api/matches`)).json();
     expect(list.matches).toHaveLength(1);
+    expect(decoder.calls).toBe(2);
+  });
+
+  it('reparses and replaces a re-uploaded match whose stored upload version is stale', async () => {
+    const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { match: { id: string; uploadVersion: number } };
+
+    // Simulate a record decoded by an older upload version (e.g. before a field was added).
+    const rawDb = new Database(path.join(server.dataDir, 'droplens.db'));
+    rawDb.prepare('UPDATE matches SET upload_version = ? WHERE id = ?').run(2, firstBody.match.id);
+    rawDb.close();
+
+    decoder.payload = makeRawPayload({ stats: { ...makeRawPayload().stats!, eliminations: 9 } });
+    const second = await fetch(`${server.baseUrl}/api/matches/import`, {
+      method: 'POST',
+      body: replayForm('refreshed.replay', Buffer.from('different bytes, same session')),
+    });
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as {
+      match: { id: string; uploadVersion: number };
+      duplicate: boolean;
+      reparsed?: boolean;
+    };
+    expect(secondBody.duplicate).toBe(false);
+    expect(secondBody.reparsed).toBe(true);
+    expect(secondBody.match.id).toBe(firstBody.match.id);
+    expect(secondBody.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
+
+    const detail = (await (await fetch(`${server.baseUrl}/api/matches/${firstBody.match.id}`)).json()) as { match: any };
+    expect(detail.match.result.eliminations).toBe(9);
+    expect(detail.match.uploadVersion).toBe(TEST_UPLOAD_VERSION);
+    expect(detail.match.sourceFile).toBe('refreshed.replay');
+
+    const list = (await (await fetch(`${server.baseUrl}/api/matches`)).json()) as {
+      matches: Array<{ id: string; uploadVersion: number }>;
+    };
+    expect(list.matches).toHaveLength(1);
+    expect(list.matches[0].uploadVersion).toBe(TEST_UPLOAD_VERSION);
     expect(decoder.calls).toBe(2);
   });
 

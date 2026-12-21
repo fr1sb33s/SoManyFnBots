@@ -26,6 +26,8 @@ export interface AppDeps {
   store: MatchStore;
   decoder: ReplayDecoder;
   dataDir: string;
+  /** Current upload/analysis version from versions.txt. */
+  uploadVersion: number;
   /** Built frontend (web/dist). Optional in tests / API-only mode. */
   webDist?: string;
 }
@@ -61,7 +63,7 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-export function createApp({ store, decoder, dataDir, webDist }: AppDeps): express.Express {
+export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: AppDeps): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
@@ -167,10 +169,17 @@ export function createApp({ store, decoder, dataDir, webDist }: AppDeps): expres
           sourceFile: sanitizeFileName(file.originalname),
           fileHash,
           now: new Date().toISOString(),
+          uploadVersion,
         });
 
         const existing = store.findByFingerprint(detail.fingerprint);
         if (existing) {
+          if (existing.uploadVersion !== uploadVersion) {
+            await store.replace(existing.id, detail);
+            const result: ImportResult = { match: toSummary(detail), duplicate: false, reparsed: true };
+            res.status(200).json(result);
+            return;
+          }
           const result: ImportResult = { match: toSummary(existing), duplicate: true };
           res.status(200).json(result);
           return;

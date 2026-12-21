@@ -5,11 +5,11 @@ import Database from 'better-sqlite3';
 import { sortSummaries, summarizeOpponentEncounters, type OpponentEncounter } from './analyze.js';
 import type { MatchDetail, MatchEliminator, MatchPlayer, MatchSummary, OpponentReport } from './types.js';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const LEGACY_MIGRATION_KEY = 'legacy_matches_json_migrated';
 
 const SUMMARY_COLUMNS = `
-  id, imported_at, source_file, fingerprint, played_at, started_at_utc, duration_ms,
+  id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
   playlist_json, build_json, map, lobby_json, result_json, owner_json, eliminated_by_json, stats_json
 `;
 
@@ -67,6 +67,7 @@ interface MatchRow {
   imported_at: string;
   source_file: string;
   fingerprint: string;
+  upload_version: number;
   played_at: string | null;
   started_at_utc: string | null;
   duration_ms: number;
@@ -92,6 +93,7 @@ type SummaryRow = Pick<
   | 'imported_at'
   | 'source_file'
   | 'fingerprint'
+  | 'upload_version'
   | 'played_at'
   | 'started_at_utc'
   | 'duration_ms'
@@ -169,6 +171,8 @@ export class MatchStore {
     if (version < SCHEMA_VERSION) {
       const migrate = db.transaction(() => {
         if (version < 1) db.exec(SCHEMA_V1);
+        // v2: remember which upload/analysis version decoded each record.
+        if (version < 2) db.exec('ALTER TABLE matches ADD COLUMN upload_version INTEGER NOT NULL DEFAULT 0');
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       });
       migrate();
@@ -241,12 +245,12 @@ export class MatchStore {
 
     db.prepare(
       `INSERT INTO matches (
-        id, imported_at, source_file, fingerprint, played_at, started_at_utc, duration_ms,
+        id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
         playlist_json, build_json, map, lobby_json, result_json, owner_json, has_owner,
         owner_team_index, eliminated_by_json, stats_json, teams_json, eliminations_json,
         legacy_players, parser_library_version
       ) VALUES (
-        @id, @importedAt, @sourceFile, @fingerprint, @playedAt, @startedAtUtc, @durationMs,
+        @id, @importedAt, @sourceFile, @fingerprint, @uploadVersion, @playedAt, @startedAtUtc, @durationMs,
         @playlistJson, @buildJson, @map, @lobbyJson, @resultJson, @ownerJson, @hasOwner,
         @ownerTeamIndex, @eliminatedByJson, @statsJson, @teamsJson, @eliminationsJson,
         @legacyPlayers, @parserLibraryVersion
@@ -256,6 +260,7 @@ export class MatchStore {
       importedAt: detail.importedAt,
       sourceFile: detail.sourceFile,
       fingerprint: detail.fingerprint,
+      uploadVersion: detail.uploadVersion ?? 0,
       playedAt: detail.playedAt ?? null,
       startedAtUtc: detail.startedAtUtc ?? null,
       durationMs: detail.durationMs ?? 0,
@@ -304,6 +309,7 @@ export class MatchStore {
       importedAt: row.imported_at,
       sourceFile: row.source_file,
       fingerprint: row.fingerprint,
+      uploadVersion: row.upload_version,
       playedAt: row.played_at,
       startedAtUtc: row.started_at_utc,
       durationMs: row.duration_ms,
@@ -421,6 +427,16 @@ export class MatchStore {
     this.requireDb();
     const insert = this.db!.transaction(() => this.insertMatch(detail));
     insert();
+  }
+
+  /** Atomically replaces an existing record (used when a stale upload is reparsed). */
+  async replace(existingId: string, detail: MatchDetail): Promise<void> {
+    const db = this.requireDb();
+    const replace = db.transaction(() => {
+      db.prepare('DELETE FROM matches WHERE id = ?').run(existingId);
+      this.insertMatch(detail);
+    });
+    replace();
   }
 
   async remove(id: string): Promise<boolean> {

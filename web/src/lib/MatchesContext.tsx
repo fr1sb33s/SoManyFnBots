@@ -149,7 +149,7 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
               throw new Error('That file is empty.');
             }
 
-            const { match, duplicate } = await api.importReplay(file);
+            const { match, duplicate, reparsed } = await api.importReplay(file);
 
             if (!duplicate) {
               setMatches((prev) => sortByNewest([match, ...(prev ?? []).filter((m) => m.id !== match.id)]));
@@ -158,7 +158,11 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
 
             update(
               duplicate ? 'duplicate' : 'done',
-              duplicate ? 'Already in your library — nothing changed.' : lobbySummary(match),
+              duplicate
+                ? 'Already in your library — nothing changed.'
+                : reparsed
+                  ? `Re-analysed with upload version ${match.uploadVersion ?? '?'} — ${lobbySummary(match)}`
+                  : lobbySummary(match),
             );
             scheduleDismiss(id, duplicate ? 5000 : 8000);
           } catch (error) {

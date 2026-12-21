@@ -88,6 +88,7 @@ COPY --from=node-build --chown=node:node /src/server/dist ./server/dist
 COPY --from=node-build --chown=node:node /src/web/dist ./web/dist
 COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net10.0
 COPY --chown=node:node server/package.json ./server/package.json
+COPY --chown=node:node versions.txt ./versions.txt
 
 # The SQLite library (data/droplens.db), a legacy data/matches.json for one-time
 # migration, and temporary uploads live here. Bind-mount a host folder on

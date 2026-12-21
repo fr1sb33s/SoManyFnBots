@@ -166,6 +166,8 @@ export interface MatchSummary {
   importedAt: string;
   sourceFile: string;
   fingerprint: string;
+  /** Upload/analysis feature version this record was decoded against (versions.txt). */
+  uploadVersion: number;
   /** Timestamp reported by the replay (local recording time, no offset). */
   playedAt: string | null;
   startedAtUtc: string | null;
@@ -238,6 +240,8 @@ export interface MatchDetail extends MatchSummary {
 export interface ImportResult {
   match: MatchSummary;
   duplicate: boolean;
+  /** True when an existing stale-version record was re-decoded and replaced. */
+  reparsed?: boolean;
 }
 
 /** A real player repeatedly found on the opposing side across matches. */

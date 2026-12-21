@@ -64,6 +64,7 @@ export interface MatchSummary {
   importedAt: string;
   sourceFile: string;
   fingerprint: string;
+  uploadVersion?: number;
   playedAt: string | null;
   startedAtUtc: string | null;
   durationMs: number;
@@ -130,6 +131,7 @@ export interface MatchDetail extends MatchSummary {
 export interface ImportResult {
   match: MatchSummary;
   duplicate: boolean;
+  reparsed?: boolean;
 }
 
 export interface FrequentOpponent {

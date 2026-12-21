@@ -13,6 +13,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Frequent opponents.** The dashboard surfaces the real players you keep running into across matches, aggregated by player ID and with your teammates and bots excluded.
 - **Who eliminated you.** Every non-victory match card and report names the player who eliminated you, with a real player / Bot / NPC badge and the time of the elimination.
 - **FortniteTracker links.** Real-player names link to their FortniteTracker profile search in a new tab (for example `Agent Virtue` → `https://fortnitetracker.com/profile/search?q=Agent+Virtue`).
+- **Versioned uploads.** Every stored match records which upload version decoded it (`versions.txt`). Re-uploading a match decoded by an older version reparses it automatically and updates the record, so newly added fields are picked up without deleting it first.
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
 - **A library that stays yours.** Matches live in a local SQLite database at `data/droplens.db` (with a one-time import of any legacy `matches.json`). Search, filter victories or bot-containing lobbies, and delete matches you no longer want.
 - **Polished, responsive UI.** Dark navy panels, lime accent, Figtree typeface, skeleton loaders, empty/error states, and a mobile layout down to 390 px wide.
@@ -201,9 +202,16 @@ Every real-player name in DropLens links to `https://fortnitetracker.com/profile
 ### Storage
 
 - **Library database:** `<data dir>/droplens.db` (SQLite, WAL mode). Tables: `matches` (summary columns + JSON columns for playlist/build/lobby/result/owner/stats/teams/eliminations), `match_players` (one row per tracked player with indexed `player_id`, team and bot flag for fast opponent queries) and `meta` (migration markers). `fingerprint` is unique; deleting a match cascades to its player rows.
-- **Schema migrations:** tracked with `PRAGMA user_version`; an older server refuses to open a newer schema rather than corrupting it.
+- **Schema migrations:** tracked with `PRAGMA user_version` (currently v2, which added `matches.upload_version`); an older server refuses to open a newer schema rather than corrupting it.
 - **Legacy migration:** on first start, an existing `data/matches.json` (store version 1) is imported once into SQLite, preserving old records exactly (including fields that were absent at the time). The migration marker stops deleted matches from coming back on restart, and `matches.json` is left untouched as a backup. A malformed legacy file stops startup with a clear error instead of being silently ignored.
 - **No replay or snapshot copies are kept yet:** uploaded `.replay` files are still decoded from `uploads/` and deleted; originals stay in Fortnite's Demos folder. New analysis fields can be backfilled for matches imported after the feature that introduced them by re-importing the original replay.
+
+### Upload versions
+
+- **`versions.txt`** in the repository root holds the current upload/analysis version (a positive integer; currently `1`). It is committed and copied into the Docker image; the server reads it at startup, logs it, and refuses to start if the file is missing or invalid.
+- **When to bump:** increment the number in `versions.txt` whenever a new field is added to the stored match record or derived from the decoded data. That is separate from the SQLite storage schema version (`PRAGMA user_version`), which tracks table/column migrations.
+- **Recording:** every decoded match stores `uploadVersion` both in the SQLite `matches.upload_version` column and in the match detail/summary API record.
+- **Re-uploading:** if a replay matches an existing fingerprint and the stored `uploadVersion` differs from `versions.txt`, DropLens re-decodes the upload, atomically replaces the existing record (players included) and returns it with `reparsed: true`. Re-uploading a current-version match still returns the duplicate response unchanged. Old records migrated from `matches.json` or schema v1 start at `uploadVersion: 0`, so their first re-upload refreshes them.
 
 ### Data & privacy
 
@@ -242,12 +250,13 @@ All routes return JSON. Errors have the shape `{ "error": { "code": "...", "mess
 **Import responses**
 
 - `201` `{ match: MatchSummary, duplicate: false }` — new match added
-- `200` `{ match: MatchSummary, duplicate: true }` — already in the library (same game session, GUID, or file hash)
+- `200` `{ match: MatchSummary, duplicate: false, reparsed: true }` — same match, but its stored upload version was stale; re-decoded and replaced with the current version
+- `200` `{ match: MatchSummary, duplicate: true }` — already in the library at the current upload version (same game session, GUID, or file hash)
 - `400` `INVALID_FILE_TYPE` / `NO_FILE` / `EMPTY_FILE` / `BAD_UPLOAD` — bad request
 - `413` `FILE_TOO_LARGE` — over 250 MB
 - `422` `DECODE_FAILED` — the decoder could not read that replay (message is shown in the UI)
 
-`MatchSummary` contains `id`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner`, `eliminatedBy { name, kind, time } | null` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100; real players carry their persistent `playerId`), `teams[]` (teams with at least one tracked player), `eliminations[]` (the replay owner's finished eliminations: `{ time, elapsedMs, victimName, victimKind }` with `victimKind` of `real`, `bot` or `npc`) and `parserLibraryVersion`. `FrequentOpponent` is `{ playerId, name, matches, lastSeen, lastMatchId }`, sorted by most matches first.
+`MatchSummary` contains `id`, `uploadVersion`, `playedAt`, `durationMs`, `playlist { raw, label, mode, teamSize }`, `build { branch, release, platform }`, `lobby { tracked, realPlayers, bots, botShare, npcs, overflow, declaredMaxPlayers, declaredBots }`, `result { placement, eliminations, victory }`, `owner`, `eliminatedBy { name, kind, time } | null` and `stats`. `MatchDetail` adds `players[]` (tracked real players and bots only, at most 100; real players carry their persistent `playerId`), `teams[]` (teams with at least one tracked player), `eliminations[]` (the replay owner's finished eliminations: `{ time, elapsedMs, victimName, victimKind }` with `victimKind` of `real`, `bot` or `npc`) and `parserLibraryVersion`. `FrequentOpponent` is `{ playerId, name, matches, lastSeen, lastMatchId }`, sorted by most matches first.
 
 ### Match identity
 
@@ -278,11 +287,11 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 ## Testing
 
 ```bash
-npm test             # 57 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, SQLite store + legacy migration, dotnet lookup, decode timeout, API
+npm test             # 63 Vitest tests: playlist formatting, analysis rules, eliminations, eliminator, opponents, upload versions + reparse, SQLite store + legacy migration, dotnet lookup, decode timeout, API
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, re-upload reparsing on stale upload versions, upload version file parsing, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, schema v1 → v2 migration, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
 
 The UI was also verified end-to-end in a headless browser: onboarding, importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator), roster tabs and search, the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks), FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
