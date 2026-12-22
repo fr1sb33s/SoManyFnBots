@@ -275,7 +275,8 @@ function resolveOwnerEliminatedBy(
       mappedKiller,
     );
     const rawTime = elimination.time?.trim();
-    result = { name, kind, time: rawTime ? rawTime : null };
+    const platform = mappedKiller?.platform?.trim() || null;
+    result = { name, kind, platform, time: rawTime ? rawTime : null };
   }
 
   return result;

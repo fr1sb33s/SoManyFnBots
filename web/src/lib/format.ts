@@ -129,3 +129,24 @@ export function initials(name: string): string {
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return `${formatCount(count)} ${count === 1 ? singular : plural}`;
 }
+
+export type GameDevice = 'pc' | 'console' | 'mobile';
+
+const PC_PLATFORMS = new Set(['WIN', 'MAC', 'LNX']);
+const CONSOLE_PLATFORMS = new Set(['PSN', 'PS3', 'PS4', 'PS5', 'XBL', 'X360', 'XSX', 'XBO', 'XBX']);
+// Switch is grouped with mobile players for the compact device icon, as requested.
+const MOBILE_PLATFORMS = new Set(['SWT', 'AND', 'IOS', 'MOB', 'KRN']);
+
+/** Maps replay platform codes to the three device-icon groups. */
+export function deviceForPlatform(platform: string | null | undefined): GameDevice | null {
+  if (!platform) return null;
+  const key = platform.trim().toUpperCase();
+  if (PC_PLATFORMS.has(key)) return 'pc';
+  if (CONSOLE_PLATFORMS.has(key)) return 'console';
+  if (MOBILE_PLATFORMS.has(key)) return 'mobile';
+  return null;
+}
+
+export function deviceLabel(device: GameDevice): string {
+  return device === 'pc' ? 'PC' : device === 'console' ? 'Console' : 'Mobile';
+}

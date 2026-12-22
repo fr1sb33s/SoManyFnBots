@@ -1,9 +1,9 @@
 import { CalendarDays, ChevronRight, Clock3, Monitor, Skull, Star, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCount, formatDuration, formatPlayedAt, platformLabel } from '../lib/format';
-import { PLAYER_KIND_LABEL } from '../lib/labels';
 import type { EliminationCounts, MatchSummary } from '../types';
 import { EliminationSplit } from './EliminationSplit';
+import { EliminatorTypeIcon } from './EliminatorTypeIcon';
 import { LobbyBar } from './LobbyBar';
 import { RobotShameBadge } from './RobotShameBadge';
 import { PlayerLink } from './PlayerLink';
@@ -85,9 +85,7 @@ export function MatchCard({ match }: MatchCardProps) {
               ) : (
                 <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
               )}
-              <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
-                {PLAYER_KIND_LABEL[eliminatedBy.kind]}
-              </span>
+              <EliminatorTypeIcon kind={eliminatedBy.kind} platform={eliminatedBy.platform} />
               {eliminatedBy.time && <span className="match-killer-time">at {eliminatedBy.time}</span>}
             </div>
           )}

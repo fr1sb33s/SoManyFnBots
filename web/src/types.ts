@@ -120,6 +120,8 @@ export interface MatchElimination {
 export interface MatchEliminator {
   name: string;
   kind: EliminationVictimKind;
+  /** Missing on matches imported before killer platform tracking. */
+  platform?: string | null;
   time: string | null;
 }
 

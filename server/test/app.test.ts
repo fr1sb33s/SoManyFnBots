@@ -307,13 +307,13 @@ describe('So Many Fn Bots API', () => {
     const response = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     const result = (await response.json()) as { match: any };
     expect(result.match.eliminations).toBeUndefined();
-    expect(result.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', time: '05:00' });
+    expect(result.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', platform: 'WIN', time: '05:00' });
 
     const detail = (await (await fetch(`${server.baseUrl}/api/matches/${result.match.id}`)).json()) as { match: any };
     expect(detail.match.eliminations).toEqual([
       { time: '01:41', elapsedMs: 90_000, victimName: 'Rival', victimKind: 'real' },
     ]);
-    expect(detail.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', time: '05:00' });
+    expect(detail.match.eliminatedBy).toEqual({ name: 'Rival', kind: 'real', platform: 'WIN', time: '05:00' });
   });
 
   it('manages favorite player IDs and flags them on match summaries and details', async () => {

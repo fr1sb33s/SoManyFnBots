@@ -25,6 +25,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { EliminatorTypeIcon } from '../components/EliminatorTypeIcon';
 import { LobbyDonut } from '../components/LobbyDonut';
 import { PlayerLink } from '../components/PlayerLink';
 import { PageSkeleton } from '../components/States';
@@ -324,9 +325,7 @@ export function MatchPage() {
               ) : (
                 <strong title={eliminatedBy.name}>{eliminatedBy.name}</strong>
               )}
-              <span className={`role-badge role-badge--${eliminatedBy.kind}`}>
-                {PLAYER_KIND_LABEL[eliminatedBy.kind]}
-              </span>
+              <EliminatorTypeIcon kind={eliminatedBy.kind} platform={eliminatedBy.platform} />
               {eliminatedBy.time && <span className="hero-killer-time">at {eliminatedBy.time}</span>}
             </div>
           )}

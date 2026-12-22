@@ -229,6 +229,8 @@ export interface MatchEliminator {
   name: string;
   /** Uses the same real/bot/NPC classification as the lobby breakdown. */
   kind: EliminationVictimKind;
+  /** Platform code reported for the killer (e.g. WIN, PS5, XSX, SWT, IOS), when known. */
+  platform: string | null;
   /** Formatted event time of the elimination, e.g. "16:25". */
   time: string | null;
 }

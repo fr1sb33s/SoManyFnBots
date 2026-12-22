@@ -499,7 +499,7 @@ describe('eliminatedBy', () => {
       players: [
         owner(),
         makePlayer({ index: 2, playerId: 'KILLER-ID', epicId: 'KILLER-ID', name: 'Killer', teamIndex: 7 }),
-        makePlayer({ index: 3, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Bob', isBot: true, teamIndex: 8 }),
+        makePlayer({ index: 3, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Bob', isBot: true, platform: 'PS5', teamIndex: 8 }),
         makePlayer({ index: 4, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2 }),
         makePlayer({ index: 5, playerId: 'OTHER-ID', epicId: 'OTHER-ID', name: 'Other', teamIndex: 9 }),
       ],
@@ -518,7 +518,7 @@ describe('eliminatedBy', () => {
     });
 
     const match = buildMatch(payload, meta);
-    expect(match.eliminatedBy).toEqual({ name: 'Bot Bob', kind: 'bot', time: '12:34' });
+    expect(match.eliminatedBy).toEqual({ name: 'Bot Bob', kind: 'bot', platform: 'PS5', time: '12:34' });
   });
 
   it('resolves an NPC killer by name and falls back gracefully when no player killer exists', () => {
@@ -526,7 +526,7 @@ describe('eliminatedBy', () => {
       makeRawPayload({
         players: [
           owner(),
-          makePlayer({ index: 2, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2 }),
+          makePlayer({ index: 2, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, platform: 'SWT', teamIndex: 2 }),
         ],
         eliminations: [
           makeElimination({ time: '03:00', eliminatorId: 'Guard', eliminatorType: 'NAMED_BOT', eliminatorIsBot: true, eliminatedId: 'OWNER-ID' }),
@@ -534,7 +534,7 @@ describe('eliminatedBy', () => {
       }),
       meta,
     );
-    expect(npcKill.eliminatedBy).toEqual({ name: 'Guard', kind: 'npc', time: '03:00' });
+    expect(npcKill.eliminatedBy).toEqual({ name: 'Guard', kind: 'npc', platform: 'SWT', time: '03:00' });
 
     const selfOnly = buildMatch(
       makeRawPayload({
@@ -559,7 +559,7 @@ describe('eliminatedBy', () => {
       }),
       meta,
     );
-    expect(match.eliminatedBy).toEqual({ name: 'Ghost', kind: 'bot', time: '08:00' });
+    expect(match.eliminatedBy).toEqual({ name: 'Ghost', kind: 'bot', platform: null, time: '08:00' });
   });
 });
 

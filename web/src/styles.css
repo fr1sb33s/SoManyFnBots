@@ -1468,6 +1468,67 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
+.device-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  cursor: help;
+}
+
+.match-killer .device-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.hero-killer .device-icon {
+  width: 21px;
+  height: 21px;
+}
+
+.device-icon--pc {
+  border-color: rgba(76, 201, 240, 0.28);
+  background: var(--real-soft);
+  color: var(--real);
+}
+
+.device-icon--console {
+  border-color: rgba(196, 181, 253, 0.3);
+  background: rgba(196, 181, 253, 0.1);
+  color: #c4b5fd;
+}
+
+.device-icon--mobile {
+  border-color: rgba(110, 231, 168, 0.28);
+  background: rgba(110, 231, 168, 0.09);
+  color: var(--success);
+}
+
+.device-icon--real {
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-soft);
+}
+
+.device-icon--robot {
+  border-color: rgba(255, 159, 67, 0.3);
+  background: var(--bot-soft);
+  color: var(--bot);
+}
+
+.device-icon--npc {
+  border-color: rgba(148, 178, 214, 0.28);
+  background: rgba(148, 178, 214, 0.09);
+  color: var(--text-soft);
+}
+
 .match-side {
   display: flex;
   align-items: center;
