@@ -58,14 +58,7 @@ export function MatchesPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <p className="eyebrow">Match history</p>
-          <h1>Every decoded match</h1>
-          <p className="page-sub">
-            Each card shows the split between real players and bots in that lobby. Open a match for the full roster and
-            your stats.
-          </p>
-        </div>
+        <p className="eyebrow">Match history</p>
         {list.length > 0 && (
           <button type="button" className="btn btn-primary" onClick={pickFiles}>
             <Upload size={17} aria-hidden="true" />
