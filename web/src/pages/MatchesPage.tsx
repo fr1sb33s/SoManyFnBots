@@ -58,7 +58,7 @@ export function MatchesPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <p className="eyebrow">Match history</p>
+        <h1>Match history</h1>
         {list.length > 0 && (
           <button type="button" className="btn btn-primary" onClick={pickFiles}>
             <Upload size={17} aria-hidden="true" />
