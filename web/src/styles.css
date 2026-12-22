@@ -416,8 +416,9 @@ code {
 
 .auto-refresh-status {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
+  line-height: inherit;
   font-variant-numeric: tabular-nums;
 }
 
