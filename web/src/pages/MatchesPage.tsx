@@ -24,6 +24,7 @@ function matchesQuery(match: MatchSummary, query: string): boolean {
     match.owner?.name ?? '',
     match.eliminatedBy?.name ?? '',
     ...(match.favoritePlayers?.map((favorite) => favorite.name) ?? []),
+    ...(match.eliminationBreakdown?.teammates.map((mate) => mate.name) ?? []),
     match.sourceFile,
     formatPlayedAt(match.playedAt),
   ];

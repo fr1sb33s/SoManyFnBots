@@ -180,6 +180,8 @@ export interface MatchSummary {
   owner: OwnerSummary | null;
   /** Who eliminated the replay owner in their final death; null when no player killer was recorded. */
   eliminatedBy: MatchEliminator | null;
+  /** Owner + teammate eliminations split by victim kind (real/bot/NPC). */
+  eliminationBreakdown?: EliminationBreakdown;
   /** Favorites found in this match's tracked roster (computed from the favorites table). */
   favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
@@ -229,6 +231,22 @@ export interface MatchEliminator {
   kind: EliminationVictimKind;
   /** Formatted event time of the elimination, e.g. "16:25". */
   time: string | null;
+}
+
+export interface EliminationCounts {
+  real: number;
+  bots: number;
+  npcs: number;
+}
+
+export interface TeammateEliminationCounts extends EliminationCounts {
+  playerId: string | null;
+  name: string;
+}
+
+export interface EliminationBreakdown {
+  owner: EliminationCounts;
+  teammates: TeammateEliminationCounts[];
 }
 
 export interface MatchDetail extends MatchSummary {

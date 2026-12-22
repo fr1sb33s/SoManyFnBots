@@ -82,6 +82,7 @@ describe('MatchStore (SQLite)', () => {
       delete (legacy as unknown as Record<string, unknown>).eliminatedBy;
       delete (legacy as unknown as Record<string, unknown>).eliminations;
       delete (legacy as unknown as Record<string, unknown>).uploadVersion;
+      delete (legacy as unknown as Record<string, unknown>).eliminationBreakdown;
 
       const legacyPath = path.join(dir, 'matches.json');
       const legacyRaw = JSON.stringify({ version: 1, matches: [legacy] }, null, 2);
@@ -199,9 +200,10 @@ describe('MatchStore (SQLite)', () => {
       store.close();
 
       const check = new Database(dbPath);
-      expect(Number(check.pragma('user_version', { simple: true }))).toBe(4);
+      expect(Number(check.pragma('user_version', { simple: true }))).toBe(5);
       const columns = check.prepare('PRAGMA table_info(matches)').all() as Array<{ name: string }>;
       expect(columns.some((column) => column.name === 'upload_version')).toBe(true);
+      expect(columns.some((column) => column.name === 'elimination_breakdown_json')).toBe(true);
       const tables = check
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as Array<{ name: string }>;

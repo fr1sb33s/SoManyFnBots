@@ -76,6 +76,8 @@ export interface MatchSummary {
   owner: OwnerSummary | null;
   /** Missing on matches imported before eliminator tracking. */
   eliminatedBy?: MatchEliminator | null;
+  /** Owner + teammate eliminations split by victim kind (real/bot/NPC). */
+  eliminationBreakdown?: EliminationBreakdown;
   favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
 }
@@ -119,6 +121,22 @@ export interface MatchEliminator {
   name: string;
   kind: EliminationVictimKind;
   time: string | null;
+}
+
+export interface EliminationCounts {
+  real: number;
+  bots: number;
+  npcs: number;
+}
+
+export interface TeammateEliminationCounts extends EliminationCounts {
+  playerId: string | null;
+  name: string;
+}
+
+export interface EliminationBreakdown {
+  owner: EliminationCounts;
+  teammates: TeammateEliminationCounts[];
 }
 
 export interface MatchDetail extends MatchSummary {

@@ -2,8 +2,10 @@ import { CalendarDays, ChevronRight, Clock3, Monitor, Skull, Star, Trophy } from
 import { Link } from 'react-router-dom';
 import { formatCount, formatDuration, formatPlayedAt, platformLabel } from '../lib/format';
 import { PLAYER_KIND_LABEL } from '../lib/labels';
-import type { MatchSummary } from '../types';
+import type { EliminationCounts, MatchSummary } from '../types';
+import { EliminationSplit } from './EliminationSplit';
 import { LobbyBar } from './LobbyBar';
+import { RobotShameBadge } from './RobotShameBadge';
 import { PlayerLink } from './PlayerLink';
 
 interface MatchCardProps {
@@ -11,10 +13,17 @@ interface MatchCardProps {
 }
 
 export function MatchCard({ match }: MatchCardProps) {
-  const { result, lobby, playlist, eliminatedBy, favoritePlayers } = match;
+  const { result, lobby, playlist, eliminatedBy, eliminationBreakdown, favoritePlayers } = match;
   const platform = platformLabel(match.owner?.platform ?? match.build.platform);
   const placement = result.placement !== null ? `#${result.placement}` : '—';
   const showEliminator = !result.victory && eliminatedBy != null;
+  const ownerCounts = eliminationBreakdown?.owner;
+  const teammates = eliminationBreakdown?.teammates ?? [];
+  const ownerTotal = ownerCounts
+    ? ownerCounts.real + ownerCounts.bots + ownerCounts.npcs
+    : (result.eliminations ?? null);
+  const botsOnly = (counts: EliminationCounts | undefined): boolean =>
+    counts !== undefined && counts.bots > 0 && counts.real === 0 && counts.npcs === 0;
 
   return (
     <article className={`match-card${result.victory ? ' match-card--win' : ''}`}>
@@ -84,12 +93,30 @@ export function MatchCard({ match }: MatchCardProps) {
           )}
         </div>
         <LobbyBar real={lobby.realPlayers} bots={lobby.bots} />
+        {teammates.length > 0 && (
+          <div className="match-teammates" aria-label="Teammate eliminations">
+            <span className="match-teammates-label">Teammates</span>
+            {teammates.map((mate, index) => (
+              <span className="teammate-elim" key={mate.playerId ?? `${mate.name}-${index}`}>
+                <span className="teammate-elim-name" title={mate.name}>
+                  {mate.name}
+                </span>
+                <EliminationSplit counts={mate} />
+                {botsOnly(mate) && <RobotShameBadge />}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="match-side">
         <div className="match-elim">
-          <strong>{result.eliminations ?? '—'}</strong>
-          <span>Eliminations</span>
+          <span className="match-elim-value">
+            <strong>{ownerTotal ?? '—'}</strong>
+            {botsOnly(ownerCounts) && <RobotShameBadge />}
+          </span>
+          <span className="match-elim-label">Eliminations</span>
+          {ownerCounts && <EliminationSplit counts={ownerCounts} className="match-elim-split" />}
         </div>
         <ChevronRight className="match-chevron" size={20} aria-hidden="true" />
       </div>

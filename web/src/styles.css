@@ -1476,6 +1476,12 @@ h2 {
   gap: 4px;
 }
 
+.match-elim-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .match-elim strong {
   font-size: 22px;
   font-weight: 800;
@@ -1484,13 +1490,110 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.match-elim span {
+.match-elim-label {
   color: var(--faint);
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+.elim-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.elim-split .split-real {
+  color: var(--real);
+}
+
+.elim-split .split-bot {
+  color: var(--bot);
+}
+
+.elim-split .split-npc {
+  color: var(--text-soft);
+}
+
+.elim-split .split-sep {
+  color: var(--faint);
+}
+
+.match-elim-split {
+  font-size: 10px;
+}
+
+.robot-shame {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 107, 129, 0.35);
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+  cursor: help;
+}
+
+.match-teammates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+
+.match-teammates-label {
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.teammate-elim {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.028);
+}
+
+.teammate-elim-name {
+  max-width: 130px;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.teammate-elim .elim-split {
+  font-size: 10px;
+}
+
+.teammate-elim .robot-shame {
+  width: 18px;
+  height: 18px;
+}
+
+.teammate-elim .robot-shame svg {
+  width: 12px;
+  height: 12px;
 }
 
 .match-chevron {

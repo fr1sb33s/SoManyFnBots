@@ -18,15 +18,23 @@ import { useMatches, type ImportStatus } from '../lib/MatchesContext';
 function LogoMark() {
   return (
     <svg className="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
-      <rect x="1" y="1" width="38" height="38" rx="11" fill="rgba(200,255,62,.08)" stroke="rgba(200,255,62,.3)" />
-      <circle cx="20" cy="20" r="9.5" fill="none" stroke="#c8ff3e" strokeWidth="2.6" />
-      <circle cx="20" cy="20" r="2.6" fill="#c8ff3e" />
-      <path
-        d="M20 5.5v5M20 29.5v5M5.5 20h5M29.5 20h5"
+      <rect x="1" y="1" width="38" height="38" rx="11" fill="rgba(200,255,62,.07)" stroke="rgba(200,255,62,.32)" />
+      <path d="M20 8.5V5.5" stroke="#c8ff3e" strokeWidth="2.1" strokeLinecap="round" />
+      <circle cx="20" cy="4.3" r="1.7" fill="#c8ff3e" />
+      <rect
+        x="8.5"
+        y="12"
+        width="23"
+        height="18"
+        rx="5.5"
+        fill="rgba(200,255,62,.06)"
         stroke="#c8ff3e"
-        strokeWidth="2.4"
-        strokeLinecap="round"
+        strokeWidth="2.3"
       />
+      <path d="M5.5 18v4.5M34.5 18v4.5" stroke="#c8ff3e" strokeWidth="2.1" strokeLinecap="round" />
+      <circle cx="15.1" cy="20" r="2.15" fill="#c8ff3e" />
+      <circle cx="24.9" cy="20" r="2.15" fill="#c8ff3e" />
+      <path d="M15.6 25.3h8.8" stroke="#c8ff3e" strokeWidth="2.1" strokeLinecap="round" />
     </svg>
   );
 }

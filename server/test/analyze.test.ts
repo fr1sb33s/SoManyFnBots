@@ -396,6 +396,80 @@ describe('owner eliminations', () => {
 
 
 
+describe('eliminationBreakdown', () => {
+  it('splits owner and real-teammate eliminations into real, bot and NPC victims', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({
+          index: 1,
+          playerId: 'OWNER-ID',
+          epicId: 'OWNER-ID',
+          name: 'Me',
+          isReplayOwner: true,
+          teamIndex: 3,
+        }),
+        makePlayer({ index: 2, playerId: 'MATE-ID', epicId: 'MATE-ID', name: 'Teammate', teamIndex: 3 }),
+        makePlayer({
+          index: 3,
+          playerId: 'bot-mate',
+          botId: 'bot-mate',
+          name: 'Bot Mate',
+          isBot: true,
+          teamIndex: 3,
+        }),
+        makePlayer({ index: 4, playerId: 'RIVAL-ID', epicId: 'RIVAL-ID', name: 'Rival', teamIndex: 7 }),
+        makePlayer({ index: 5, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Bob', isBot: true, teamIndex: 8 }),
+        makePlayer({
+          index: 6,
+          playerId: null,
+          epicId: null,
+          botId: null,
+          name: 'Guard',
+          isBot: true,
+          teamIndex: 2,
+        }),
+        makePlayer({ index: 7, playerId: 'OTHER-ID', epicId: 'OTHER-ID', name: 'Other', teamIndex: 9 }),
+      ],
+      eliminations: [
+        // Owner: 1 real, 1 bot, 1 NPC (knock ignored).
+        makeElimination({ time: '01:00', eliminatorId: 'OWNER-ID', eliminatedId: 'RIVAL-ID' }),
+        makeElimination({ time: '01:01', knocked: true, eliminatorId: 'OWNER-ID', eliminatedId: 'OTHER-ID' }),
+        makeElimination({ time: '01:02', eliminatorId: 'OWNER-ID', eliminatedId: 'bot-1', eliminatedIsBot: true }),
+        makeElimination({
+          time: '01:03',
+          eliminatorId: 'OWNER-ID',
+          eliminatedId: 'Guard',
+          eliminatedType: 'NAMED_BOT',
+          eliminatedIsBot: true,
+        }),
+        // Teammate: 2 bots, 1 NPC.
+        makeElimination({ time: '02:00', eliminatorId: 'MATE-ID', eliminatedId: 'bot-1', eliminatedIsBot: true }),
+        makeElimination({ time: '02:01', eliminatorId: 'MATE-ID', eliminatedId: 'bot-1', eliminatedIsBot: true }),
+        makeElimination({
+          time: '02:02',
+          eliminatorId: 'MATE-ID',
+          eliminatedId: 'Guard',
+          eliminatedType: 'NAMED_BOT',
+          eliminatedIsBot: true,
+        }),
+        // Self elimination and someone else's kills are not counted.
+        makeElimination({ time: '02:03', eliminatorId: 'MATE-ID', eliminatedId: 'MATE-ID' }),
+        makeElimination({ time: '02:04', eliminatorId: 'OTHER-ID', eliminatedId: 'RIVAL-ID' }),
+      ],
+    });
+
+    const match = buildMatch(payload, meta);
+    expect(match.eliminationBreakdown).toEqual({
+      owner: { real: 1, bots: 1, npcs: 1 },
+      teammates: [{ playerId: 'MATE-ID', name: 'Teammate', real: 0, bots: 2, npcs: 1 }],
+    });
+    expect(toSummary(match).eliminationBreakdown).toEqual({
+      owner: { real: 1, bots: 1, npcs: 1 },
+      teammates: [{ playerId: 'MATE-ID', name: 'Teammate', real: 0, bots: 2, npcs: 1 }],
+    });
+  });
+});
+
 describe('eliminatedBy', () => {
   const owner = () =>
     makePlayer({

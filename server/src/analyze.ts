@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type {
   BuildInfo,
+  EliminationBreakdown,
+  EliminationCounts,
   EliminationVictimKind,
   FrequentOpponent,
   LobbyBreakdown,
@@ -126,6 +128,15 @@ interface IdentityLookup {
   ownerKeys: Set<string>;
 }
 
+function identityKeysOf(player: RawPlayer): Set<string> {
+  const keys = new Set<string>();
+  for (const key of [player.playerId, player.botId, player.name, player.customNameOverride]) {
+    const normalized = normalizeIdentity(key);
+    if (normalized) keys.add(normalized);
+  }
+  return keys;
+}
+
 function buildIdentityLookup(players: RawPlayer[], owner: RawPlayer | null): IdentityLookup {
   const byIdentity = new Map<string, RawPlayer>();
   // Prefer unique identifiers over display names when resolving a participant.
@@ -142,15 +153,7 @@ function buildIdentityLookup(players: RawPlayer[], owner: RawPlayer | null): Ide
     }
   }
 
-  const ownerKeys = new Set<string>();
-  if (owner) {
-    for (const key of [owner.playerId, owner.botId, owner.name, owner.customNameOverride]) {
-      const normalized = normalizeIdentity(key);
-      if (normalized) ownerKeys.add(normalized);
-    }
-  }
-
-  return { byIdentity, ownerKeys };
+  return { byIdentity, ownerKeys: owner ? identityKeysOf(owner) : new Set<string>() };
 }
 
 function resolveParticipant(
@@ -179,30 +182,31 @@ function resolveParticipant(
 }
 
 /**
- * Picks the replay owner's eliminations out of the decoder's raw elimination
- * events. Knocks (knocked=true) are skipped, as are self-eliminations, and the
- * victim is resolved against the full raw player list so bots, NPCs and players
+ * Picks one player's eliminations out of the decoder's raw elimination events.
+ * Knocks (knocked=true) are skipped, as are self-eliminations, and the victim
+ * is resolved against the full raw player list so bots, NPCs and players
  * outside the tracked roster keep their proper names and classification.
  */
-function resolveOwnerEliminations(
+function resolvePlayerEliminations(
   rawEliminations: RawElimination[],
   lookup: IdentityLookup,
-  owner: RawPlayer | null,
+  player: RawPlayer | null,
 ): MatchElimination[] {
-  if (!owner) return [];
+  if (!player) return [];
+  const playerKeys = identityKeysOf(player);
 
   const resolved: MatchElimination[] = [];
   for (const elimination of rawEliminations) {
     if (elimination.knocked === true) continue;
 
     const eliminatorKey = normalizeIdentity(elimination.eliminatorId);
-    if (!eliminatorKey || !lookup.ownerKeys.has(eliminatorKey)) continue;
+    if (!eliminatorKey || !playerKeys.has(eliminatorKey)) continue;
 
     const victimKey = normalizeIdentity(elimination.eliminatedId);
     if (victimKey && victimKey === eliminatorKey) continue;
 
     const mapped = victimKey ? (lookup.byIdentity.get(victimKey) ?? null) : null;
-    if (mapped === owner) continue;
+    if (mapped === player) continue;
 
     const { name: victimName, kind: victimKind } = resolveParticipant(
       elimination.eliminatedId,
@@ -226,6 +230,16 @@ function resolveOwnerEliminations(
   }
 
   return resolved;
+}
+
+function countEliminations(eliminations: MatchElimination[]): EliminationCounts {
+  const counts: EliminationCounts = { real: 0, bots: 0, npcs: 0 };
+  for (const elimination of eliminations) {
+    if (elimination.victimKind === 'real') counts.real += 1;
+    else if (elimination.victimKind === 'bot') counts.bots += 1;
+    else counts.npcs += 1;
+  }
+  return counts;
 }
 
 /**
@@ -350,8 +364,33 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
 
   const rawEliminations = Array.isArray(payload.eliminations) ? payload.eliminations : [];
   const identityLookup = buildIdentityLookup(players, ownerRaw);
-  const ownerEliminations = resolveOwnerEliminations(rawEliminations, identityLookup, ownerRaw);
+  const ownerEliminations = resolvePlayerEliminations(rawEliminations, identityLookup, ownerRaw);
   const eliminatedBy = resolveOwnerEliminatedBy(rawEliminations, identityLookup, ownerRaw);
+  const ownerTeamIndex = ownerRaw?.teamIndex ?? null;
+  const teammateBreakdowns =
+    ownerRaw && ownerTeamIndex !== null
+      ? players
+          .filter(
+            (player) =>
+              player !== ownerRaw &&
+              !player.isReplayOwner &&
+              !player.isBot &&
+              player.teamIndex === ownerTeamIndex,
+          )
+          .map((player) => ({
+            playerId: realPlayerId(player),
+            name: playerName(player),
+            ...countEliminations(resolvePlayerEliminations(rawEliminations, identityLookup, player)),
+          }))
+          .sort(
+            (a, b) =>
+              a.name.localeCompare(b.name) || (a.playerId ?? '').localeCompare(b.playerId ?? ''),
+          )
+      : [];
+  const eliminationBreakdown: EliminationBreakdown = {
+    owner: countEliminations(ownerEliminations),
+    teammates: teammateBreakdowns,
+  };
 
   const ownerTeam = ownerRaw?.teamIndex != null ? teamMap.get(ownerRaw.teamIndex) : undefined;
   const ownerPlacement = ownerRaw ? (ownerRaw.placement ?? ownerTeam?.placement ?? null) : null;
@@ -471,6 +510,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     },
     owner,
     eliminatedBy,
+    eliminationBreakdown,
     stats,
     players: matchPlayers,
     teams: matchTeams,
