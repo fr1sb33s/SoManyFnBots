@@ -51,8 +51,17 @@ function navClass({ isActive }: { isActive: boolean }): string {
 }
 
 export function Layout() {
-  const { matches, loadError, imports, pickFiles, dismissImport, importFiles, autoRefresh, toggleAutoRefresh } =
-    useMatches();
+  const {
+    matches,
+    loadError,
+    imports,
+    pickFiles,
+    dismissImport,
+    importFiles,
+    autoRefresh,
+    autoRefreshRemaining,
+    toggleAutoRefresh,
+  } = useMatches();
   const location = useLocation();
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -169,13 +178,13 @@ export function Layout() {
               onClick={toggleAutoRefresh}
               title={
                 autoRefresh
-                  ? 'Auto-refresh is on: data refreshes every minute. Click to turn it off.'
+                  ? `Auto-refresh is on: next refresh in ${autoRefreshRemaining}s. Click to turn it off.`
                   : 'Auto-refresh is off. Click to refresh data every minute.'
               }
             >
               <RefreshCw size={14} aria-hidden="true" />
               <span>Auto-refresh</span>
-              <span className="auto-refresh-status">{autoRefresh ? 'On · 1 min' : 'Off'}</span>
+              <span className="auto-refresh-status">{autoRefresh ? `On · ${autoRefreshRemaining}s` : 'Off'}</span>
             </button>
             <span className="topbar-chip">
               <ShieldCheck size={14} aria-hidden="true" />

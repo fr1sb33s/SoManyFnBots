@@ -33,6 +33,8 @@ interface MatchesContextValue {
   refresh: () => Promise<void>;
   /** True when the one-minute auto-refresh timer is enabled. */
   autoRefresh: boolean;
+  /** Whole seconds until the next auto-refresh (0 when disabled). */
+  autoRefreshRemaining: number;
   toggleAutoRefresh: () => void;
   /** Increments after every successful refresh, so pages can reload live data. */
   dataVersion: number;
@@ -85,6 +87,7 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
       return false;
     }
   });
+  const [autoRefreshRemaining, setAutoRefreshRemaining] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timersRef = useRef<number[]>([]);
@@ -139,11 +142,23 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
   }, [autoRefresh]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh) {
+      setAutoRefreshRemaining(0);
+      return;
+    }
+    let nextRefreshAt = Date.now() + AUTO_REFRESH_INTERVAL_MS;
+    setAutoRefreshRemaining(Math.round(AUTO_REFRESH_INTERVAL_MS / 1000));
     void refresh();
     const timer = window.setInterval(() => {
-      void refresh();
-    }, AUTO_REFRESH_INTERVAL_MS);
+      const remainingMs = nextRefreshAt - Date.now();
+      if (remainingMs <= 0) {
+        nextRefreshAt = Date.now() + AUTO_REFRESH_INTERVAL_MS;
+        setAutoRefreshRemaining(Math.round(AUTO_REFRESH_INTERVAL_MS / 1000));
+        void refresh();
+      } else {
+        setAutoRefreshRemaining(Math.max(1, Math.ceil(remainingMs / 1000)));
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, refresh]);
 
@@ -228,6 +243,7 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
       removeMatch,
       refresh,
       autoRefresh,
+      autoRefreshRemaining,
       toggleAutoRefresh,
       dataVersion,
     }),
@@ -241,6 +257,7 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
       removeMatch,
       refresh,
       autoRefresh,
+      autoRefreshRemaining,
       toggleAutoRefresh,
       dataVersion,
     ],
