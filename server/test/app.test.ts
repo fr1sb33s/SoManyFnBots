@@ -101,7 +101,7 @@ describe('So Many Fn Bots API', () => {
         botShare: 0.4,
       },
       result: { placement: 1, eliminations: 5, victory: true },
-      opponentDevices: { console: 0, pc: 1, mobile: 0 },
+      deviceBreakdown: { console: 0, pc: 3, mobile: 0 },
     });
     expect(result.match.players).toBeUndefined();
 

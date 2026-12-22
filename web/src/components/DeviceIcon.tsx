@@ -7,7 +7,7 @@ const DEVICE_ICONS = {
   mobile: Smartphone,
 } as const;
 
-/** The bare lucide icon for a device group, shared by player and opponent-device displays. */
+/** The bare lucide icon for a device group, shared by player and device-summary displays. */
 export function DeviceGlyph({ device, size = 12 }: { device: GameDevice; size?: number }) {
   const Icon = DEVICE_ICONS[device];
   return <Icon size={size} aria-hidden="true" />;

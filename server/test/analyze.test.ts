@@ -410,7 +410,7 @@ describe('owner eliminations', () => {
 
 
 
-describe('opponentDevices', () => {
+describe('deviceBreakdown', () => {
   it('maps replay platform codes to console, PC and mobile groups', () => {
     expect(deviceForPlatform('WIN')).toBe('pc');
     expect(deviceForPlatform('mac')).toBe('pc');
@@ -426,7 +426,7 @@ describe('opponentDevices', () => {
     expect(deviceForPlatform('UNKNOWN')).toBeNull();
   });
 
-  it('counts real opponents by device, excluding the owner, teammates and bots', () => {
+  it('counts all real players (owner, teammates and opponents) by device, ignoring bots and NPCs', () => {
     const payload = makeRawPayload({
       players: [
         makePlayer({ index: 1, playerId: 'OWNER', epicId: 'OWNER', name: 'Owner', isReplayOwner: true, teamIndex: 3, platform: 'WIN' }),
@@ -444,8 +444,9 @@ describe('opponentDevices', () => {
     });
 
     const match = buildMatch(payload, meta);
-    expect(match.opponentDevices).toEqual({ console: 2, pc: 2, mobile: 2 });
-    expect(toSummary(match).opponentDevices).toEqual({ console: 2, pc: 2, mobile: 2 });
+    // Owner (WIN) and teammate (PS5) are included alongside the six opponents.
+    expect(match.deviceBreakdown).toEqual({ console: 3, pc: 3, mobile: 2 });
+    expect(toSummary(match).deviceBreakdown).toEqual({ console: 3, pc: 3, mobile: 2 });
   });
 });
 

@@ -39,7 +39,7 @@ describe('MatchStore (SQLite)', () => {
       await second.init();
       expect(second.list()).toEqual([toSummary(detail)]);
       expect(second.get(detail.id)).toEqual(detail);
-      expect(second.list()[0].opponentDevices).toEqual({ console: 0, pc: 1, mobile: 0 });
+      expect(second.list()[0].deviceBreakdown).toEqual({ console: 0, pc: 3, mobile: 0 });
       expect(second.findByFingerprint(detail.fingerprint)?.id).toBe(detail.id);
       expect(second.listDetails()).toHaveLength(1);
       expect(second.opponentReport().opponents.map((o) => o.playerId)).toEqual(['RIVAL']);
@@ -84,7 +84,7 @@ describe('MatchStore (SQLite)', () => {
       delete (legacy as unknown as Record<string, unknown>).eliminations;
       delete (legacy as unknown as Record<string, unknown>).uploadVersion;
       delete (legacy as unknown as Record<string, unknown>).eliminationBreakdown;
-      delete (legacy as unknown as Record<string, unknown>).opponentDevices;
+      delete (legacy as unknown as Record<string, unknown>).deviceBreakdown;
 
       const legacyPath = path.join(dir, 'matches.json');
       const legacyRaw = JSON.stringify({ version: 1, matches: [legacy] }, null, 2);
@@ -99,7 +99,7 @@ describe('MatchStore (SQLite)', () => {
       expect(migrated).toEqual({ ...legacy, uploadVersion: 0 });
       expect('eliminatedBy' in migrated).toBe(false);
       expect('eliminations' in migrated).toBe(false);
-      expect('opponentDevices' in migrated).toBe(false);
+      expect('deviceBreakdown' in migrated).toBe(false);
       expect('playerId' in migrated.players[0]).toBe(false);
       expect(first.opponentReport()).toEqual({ opponents: [], analyzedMatches: 0, legacyMatches: 1 });
 
@@ -203,15 +203,47 @@ describe('MatchStore (SQLite)', () => {
       store.close();
 
       const check = new Database(dbPath);
-      expect(Number(check.pragma('user_version', { simple: true }))).toBe(6);
+      expect(Number(check.pragma('user_version', { simple: true }))).toBe(7);
       const columns = check.prepare('PRAGMA table_info(matches)').all() as Array<{ name: string }>;
       expect(columns.some((column) => column.name === 'upload_version')).toBe(true);
       expect(columns.some((column) => column.name === 'elimination_breakdown_json')).toBe(true);
-      expect(columns.some((column) => column.name === 'opponent_devices_json')).toBe(true);
+      expect(columns.some((column) => column.name === 'device_breakdown_json')).toBe(true);
       const tables = check
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as Array<{ name: string }>;
       expect(tables.map((table) => table.name)).toEqual(expect.arrayContaining(['watch_files', 'favorites']));
+      check.close();
+    });
+  });
+
+  it('migrates schema v6 by renaming the old opponent-only column and clearing its stale values', async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = path.join(dir, 'so-many-fn-bots.db');
+      const initial = new MatchStore(dbPath);
+      await initial.init();
+      const detail = newDetail();
+      await initial.add(detail);
+      initial.close();
+
+      // Simulate a schema v6 library with an opponent-only breakdown.
+      const legacy = new Database(dbPath);
+      legacy.exec('ALTER TABLE matches RENAME COLUMN device_breakdown_json TO opponent_devices_json');
+      legacy.exec(`UPDATE matches SET opponent_devices_json = '{"console":0,"pc":1,"mobile":0}'`);
+      legacy.exec('PRAGMA user_version = 6');
+      legacy.close();
+
+      const migrated = new MatchStore(dbPath);
+      await migrated.init();
+      const summary = migrated.list()[0];
+      expect(summary.deviceBreakdown).toBeUndefined();
+      expect(migrated.get(detail.id)?.deviceBreakdown).toBeUndefined();
+      migrated.close();
+
+      const check = new Database(dbPath);
+      expect(Number(check.pragma('user_version', { simple: true }))).toBe(7);
+      const columns = check.prepare('PRAGMA table_info(matches)').all() as Array<{ name: string }>;
+      expect(columns.some((column) => column.name === 'device_breakdown_json')).toBe(true);
+      expect(columns.some((column) => column.name === 'opponent_devices_json')).toBe(false);
       check.close();
     });
   });

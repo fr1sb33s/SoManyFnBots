@@ -5,7 +5,7 @@ import type { EliminationCounts, MatchSummary } from '../types';
 import { EliminationSplit } from './EliminationSplit';
 import { EliminatorTypeIcon } from './EliminatorTypeIcon';
 import { LobbyBar } from './LobbyBar';
-import { OpponentDevices } from './OpponentDevices';
+import { PlayerDevices } from './PlayerDevices';
 import { RobotShameBadge } from './RobotShameBadge';
 import { PlayerLink } from './PlayerLink';
 
@@ -14,7 +14,7 @@ interface MatchCardProps {
 }
 
 export function MatchCard({ match }: MatchCardProps) {
-  const { result, lobby, playlist, eliminatedBy, eliminationBreakdown, opponentDevices, favoritePlayers } =
+  const { result, lobby, playlist, eliminatedBy, eliminationBreakdown, deviceBreakdown, favoritePlayers } =
     match;
   const platform = platformLabel(match.owner?.platform ?? match.build.platform);
   const placement = result.placement !== null ? `#${result.placement}` : '—';
@@ -109,9 +109,9 @@ export function MatchCard({ match }: MatchCardProps) {
         )}
       </div>
 
-      {opponentDevices && (
+      {deviceBreakdown && (
         <div className="match-corner">
-          <OpponentDevices counts={opponentDevices} />
+          <PlayerDevices counts={deviceBreakdown} />
         </div>
       )}
 

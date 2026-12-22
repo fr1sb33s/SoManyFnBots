@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   BuildInfo,
+  DeviceBreakdown,
   EliminationBreakdown,
   EliminationCounts,
   EliminationVictimKind,
@@ -12,7 +13,6 @@ import type {
   MatchPlayer,
   MatchSummary,
   MatchTeam,
-  OpponentDeviceCounts,
   OpponentReport,
   OwnerSummary,
   PlaylistInfo,
@@ -291,7 +291,7 @@ const MOBILE_PLATFORMS = new Set(['SWT', 'AND', 'IOS', 'MOB', 'KRN']);
 /** Maps replay platform codes to the compact device groups shown on match cards. */
 export function deviceForPlatform(
   platform: string | null | undefined,
-): keyof OpponentDeviceCounts | null {
+): keyof DeviceBreakdown | null {
   const key = platform?.trim().toUpperCase();
   if (!key) return null;
   if (CONSOLE_PLATFORMS.has(key)) return 'console';
@@ -485,12 +485,11 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
   };
 
   // Only tracked participants contribute to team counts and team rosters.
-  const opponentDevices: OpponentDeviceCounts = { console: 0, pc: 0, mobile: 0 };
+  const deviceBreakdown: DeviceBreakdown = { console: 0, pc: 0, mobile: 0 };
   for (const player of matchPlayers) {
-    if (player.isBot || player.isReplayOwner) continue;
-    if (ownerTeamIndex !== null && player.teamIndex === ownerTeamIndex) continue;
+    if (player.isBot) continue;
     const device = deviceForPlatform(player.platform);
-    if (device) opponentDevices[device] += 1;
+    if (device) deviceBreakdown[device] += 1;
   }
 
   const teamCounts = new Map<number, { real: number; bots: number; names: string[] }>();
@@ -542,7 +541,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     owner,
     eliminatedBy,
     eliminationBreakdown,
-    opponentDevices,
+    deviceBreakdown,
     stats,
     players: matchPlayers,
     teams: matchTeams,

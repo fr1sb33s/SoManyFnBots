@@ -13,13 +13,13 @@ import type {
   OpponentReport,
 } from './types.js';
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const LEGACY_MIGRATION_KEY = 'legacy_matches_json_migrated';
 
 const SUMMARY_COLUMNS = `
   id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
   playlist_json, build_json, map, lobby_json, result_json, owner_json, eliminated_by_json,
-  elimination_breakdown_json, opponent_devices_json, stats_json
+  elimination_breakdown_json, device_breakdown_json, stats_json
 `;
 
 const SCHEMA_V4 = `
@@ -141,7 +141,7 @@ interface MatchRow {
   owner_team_index: number | null;
   eliminated_by_json: string | null;
   elimination_breakdown_json: string | null;
-  opponent_devices_json: string | null;
+  device_breakdown_json: string | null;
   stats_json: string;
   teams_json: string;
   eliminations_json: string | null;
@@ -167,7 +167,7 @@ type SummaryRow = Pick<
   | 'owner_json'
   | 'eliminated_by_json'
   | 'elimination_breakdown_json'
-  | 'opponent_devices_json'
+  | 'device_breakdown_json'
   | 'stats_json'
 >;
 
@@ -258,8 +258,14 @@ export class MatchStore {
         if (version < 4) db.exec(SCHEMA_V4);
         // v5: per-match elimination split by victim kind for owner and teammates.
         if (version < 5) db.exec('ALTER TABLE matches ADD COLUMN elimination_breakdown_json TEXT');
-        // v6: opponent device breakdown (console/PC/mobile) for match cards.
+        // v6: device breakdown (console/PC/mobile) for match cards.
         if (version < 6) db.exec('ALTER TABLE matches ADD COLUMN opponent_devices_json TEXT');
+        // v7: counts now include the owner and teammates; rename the column and
+        // clear old opponent-only values so they refresh when the match reparses.
+        if (version < 7) {
+          db.exec('ALTER TABLE matches RENAME COLUMN opponent_devices_json TO device_breakdown_json');
+          db.exec('UPDATE matches SET device_breakdown_json = NULL');
+        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       });
       migrate();
@@ -325,7 +331,7 @@ export class MatchStore {
     const hasEliminatedBy = Object.prototype.hasOwnProperty.call(detail, 'eliminatedBy');
     const hasEliminations = Object.prototype.hasOwnProperty.call(detail, 'eliminations');
     const hasEliminationBreakdown = detail.eliminationBreakdown !== undefined;
-    const hasOpponentDevices = detail.opponentDevices !== undefined;
+    const hasDeviceBreakdown = detail.deviceBreakdown !== undefined;
     const legacyPlayers = players.some(
       (player) => player && !player.isBot && !player.isReplayOwner && !('playerId' in player),
     )
@@ -336,12 +342,12 @@ export class MatchStore {
       `INSERT INTO matches (
         id, imported_at, source_file, fingerprint, upload_version, played_at, started_at_utc, duration_ms,
         playlist_json, build_json, map, lobby_json, result_json, owner_json, has_owner,
-        owner_team_index, eliminated_by_json, elimination_breakdown_json, opponent_devices_json, stats_json,
+        owner_team_index, eliminated_by_json, elimination_breakdown_json, device_breakdown_json, stats_json,
         teams_json, eliminations_json, legacy_players, parser_library_version
       ) VALUES (
         @id, @importedAt, @sourceFile, @fingerprint, @uploadVersion, @playedAt, @startedAtUtc, @durationMs,
         @playlistJson, @buildJson, @map, @lobbyJson, @resultJson, @ownerJson, @hasOwner,
-        @ownerTeamIndex, @eliminatedByJson, @eliminationBreakdownJson, @opponentDevicesJson, @statsJson,
+        @ownerTeamIndex, @eliminatedByJson, @eliminationBreakdownJson, @deviceBreakdownJson, @statsJson,
         @teamsJson, @eliminationsJson, @legacyPlayers, @parserLibraryVersion
       )`,
     ).run({
@@ -365,8 +371,8 @@ export class MatchStore {
       eliminationBreakdownJson: hasEliminationBreakdown
         ? JSON.stringify(detail.eliminationBreakdown ?? null)
         : null,
-      opponentDevicesJson: hasOpponentDevices
-        ? JSON.stringify(detail.opponentDevices ?? null)
+      deviceBreakdownJson: hasDeviceBreakdown
+        ? JSON.stringify(detail.deviceBreakdown ?? null)
         : null,
       statsJson: JSON.stringify(detail.stats ?? null),
       teamsJson: JSON.stringify(detail.teams ?? []),
@@ -420,8 +426,8 @@ export class MatchStore {
       ...(row.elimination_breakdown_json !== null
         ? { eliminationBreakdown: JSON.parse(row.elimination_breakdown_json) }
         : {}),
-      ...(row.opponent_devices_json !== null
-        ? { opponentDevices: JSON.parse(row.opponent_devices_json) }
+      ...(row.device_breakdown_json !== null
+        ? { deviceBreakdown: JSON.parse(row.device_breakdown_json) }
         : {}),
       stats: JSON.parse(row.stats_json),
     } as MatchSummary;

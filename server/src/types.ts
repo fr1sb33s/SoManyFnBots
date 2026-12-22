@@ -182,8 +182,8 @@ export interface MatchSummary {
   eliminatedBy: MatchEliminator | null;
   /** Owner + teammate eliminations split by victim kind (real/bot/NPC). */
   eliminationBreakdown?: EliminationBreakdown;
-  /** Tracked real opponents (owner and teammates excluded) counted by device group. */
-  opponentDevices?: OpponentDeviceCounts;
+  /** Tracked real players (owner, teammates and opponents) counted by device group. */
+  deviceBreakdown?: DeviceBreakdown;
   /** Favorites found in this match's tracked roster (computed from the favorites table). */
   favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
@@ -253,7 +253,7 @@ export interface EliminationBreakdown {
   teammates: TeammateEliminationCounts[];
 }
 
-export interface OpponentDeviceCounts {
+export interface DeviceBreakdown {
   console: number;
   pc: number;
   mobile: number;
