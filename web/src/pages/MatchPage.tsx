@@ -196,11 +196,24 @@ export function MatchPage() {
   const { lobby, owner, stats, result, playlist, build, eliminatedBy } = match;
   const favoritePlayers = match.favoritePlayers ?? [];
   const favoriteIds = new Set(favoritePlayers.map((favorite) => favorite.playerId));
+  const ownerTeam = owner?.teamIndex ?? null;
   const tracked = lobby.tracked;
   const platform = platformLabel(owner?.platform ?? build.platform);
   const declaredGap = lobby.declaredMaxPlayers !== null && lobby.declaredMaxPlayers !== tracked;
 
-  const realPlayers = match.players.filter((player) => !player.isBot);
+  const realPlayers = match.players
+    .filter((player) => !player.isBot)
+    .sort((a, b) => {
+      if (a.isReplayOwner !== b.isReplayOwner) return a.isReplayOwner ? -1 : 1;
+      const aIsMate = ownerTeam !== null && a.teamIndex === ownerTeam;
+      const bIsMate = ownerTeam !== null && b.teamIndex === ownerTeam;
+      if (aIsMate !== bIsMate) return aIsMate ? -1 : 1;
+      const placeA = a.placement ?? Number.POSITIVE_INFINITY;
+      const placeB = b.placement ?? Number.POSITIVE_INFINITY;
+      if (placeA !== placeB) return placeA - placeB;
+      if ((a.kills ?? -1) !== (b.kills ?? -1)) return (b.kills ?? -1) - (a.kills ?? -1);
+      return a.name.localeCompare(b.name);
+    });
   const botPlayers = match.players.filter((player) => player.isBot);
   const activePlayers = tab === 'real' ? realPlayers : botPlayers;
   const normalizedQuery = rosterQuery.trim().toLowerCase();
@@ -640,7 +653,16 @@ export function MatchPage() {
                     const playerPlatform = platformLabel(player.platform);
                     const isFavorite =
                       !player.isBot && player.playerId != null && favoriteIds.has(player.playerId);
-                    const rowClass = [player.isReplayOwner ? 'is-owner' : '', isFavorite ? 'is-favorite' : '']
+                    const isTeammate =
+                      !player.isBot &&
+                      !player.isReplayOwner &&
+                      ownerTeam !== null &&
+                      player.teamIndex === ownerTeam;
+                    const rowClass = [
+                      player.isReplayOwner ? 'is-owner' : '',
+                      isTeammate ? 'is-teammate' : '',
+                      isFavorite ? 'is-favorite' : '',
+                    ]
                       .filter(Boolean)
                       .join(' ');
                     return (
@@ -658,6 +680,7 @@ export function MatchPage() {
                               <PlayerLink name={player.name} className="player-name" />
                             )}
                             {player.isReplayOwner && <span className="badge badge-accent badge-xs">You</span>}
+                            {isTeammate && <span className="badge badge-teammate badge-xs">Teammate</span>}
                             {isFavorite && (
                               <span className="badge badge-favorite badge-xs">
                                 <Star size={10} aria-hidden="true" />
@@ -679,8 +702,9 @@ export function MatchPage() {
           </div>
 
           <p className="panel-foot">
-            A dash means the replay did not report that value for the player. Real players are listed by placement (you
-            first); bots by eliminations. NPCs and extra entries beyond the 100-player cap are not listed.
+            A dash means the replay did not report that value for the player. Real players are listed with you first, then
+            your teammates, then by placement; bots by eliminations. NPCs and extra entries beyond the 100-player cap are
+            not listed.
           </p>
         </section>
       </div>

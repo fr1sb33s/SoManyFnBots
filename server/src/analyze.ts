@@ -322,10 +322,13 @@ export function classifyParticipant(player: RawPlayer): ParticipantKind {
   return player.isBot ? 'bot' : 'real';
 }
 
-function compareMatchPlayers(a: MatchPlayer, b: MatchPlayer): number {
+function compareMatchPlayers(a: MatchPlayer, b: MatchPlayer, ownerTeamIndex: number | null): number {
   if (a.isBot !== b.isBot) return a.isBot ? 1 : -1;
   if (!a.isBot) {
     if (a.isReplayOwner !== b.isReplayOwner) return a.isReplayOwner ? -1 : 1;
+    const aIsTeammate = ownerTeamIndex !== null && a.teamIndex === ownerTeamIndex;
+    const bIsTeammate = ownerTeamIndex !== null && b.teamIndex === ownerTeamIndex;
+    if (aIsTeammate !== bIsTeammate) return aIsTeammate ? -1 : 1;
     return (
       compareNullableNumberAsc(a.placement, b.placement) ||
       compareNullableNumberDesc(a.kills, b.kills) ||
@@ -438,11 +441,12 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
       botId: player.botId ?? null,
       disconnected: player.disconnected === true,
     }));
-  rankedPlayers.sort(compareMatchPlayers);
+  rankedPlayers.sort((a, b) => compareMatchPlayers(a, b, ownerTeamIndex));
 
-  // Real players: the replay owner first, then placement, then eliminations.
-  // Bots: most eliminations first, then alphabetically. When the hard cap
-  // trims anyone, the replay owner and real players are kept ahead of bots.
+  // Real players: the replay owner first, then teammates, then placement and
+  // eliminations. Bots: most eliminations first, then alphabetically. When the
+  // hard cap trims anyone, the replay owner, teammates and real players are
+  // kept ahead of bots.
   const matchPlayers = rankedPlayers.slice(0, MAX_LOBBY_PLAYERS);
   const capOverflowCount = rankedPlayers.length - matchPlayers.length;
 

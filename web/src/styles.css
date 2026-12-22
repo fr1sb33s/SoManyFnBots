@@ -622,6 +622,12 @@ h2 {
   color: #ffe6a3;
 }
 
+.badge-teammate {
+  border-color: rgba(76, 201, 240, 0.3);
+  background: var(--real-soft);
+  color: var(--real);
+}
+
 .badge-favorite-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2784,6 +2790,10 @@ h2 {
 
 .roster-table tr.is-owner {
   background: rgba(200, 255, 62, 0.04);
+}
+
+.roster-table tr.is-teammate {
+  background: rgba(76, 201, 240, 0.04);
 }
 
 .roster-table tr.is-favorite {

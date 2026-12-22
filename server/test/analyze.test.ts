@@ -140,6 +140,19 @@ describe('buildMatch', () => {
     expect(match.players[0].isReplayOwner).toBe(true);
   });
 
+  it('sorts real players with the owner first, then teammates, then other real players', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({ index: 1, playerId: 'OWNER', epicId: 'OWNER', name: 'Owner', isReplayOwner: true, teamIndex: 3, placement: 5 }),
+        makePlayer({ index: 2, playerId: 'RIVAL', epicId: 'RIVAL', name: 'Rival', teamIndex: 7, placement: 1 }),
+        makePlayer({ index: 3, playerId: 'MATE', epicId: 'MATE', name: 'Mate', teamIndex: 3, placement: 5 }),
+        makePlayer({ index: 4, playerId: 'MATE2', epicId: 'MATE2', name: 'Mate Two', teamIndex: 3, placement: 5 }),
+      ],
+    });
+    const match = buildMatch(payload, meta);
+    expect(match.players.map((p) => p.name)).toEqual(['Owner', 'Mate', 'Mate Two', 'Rival']);
+  });
+
   it('gives every player a stable key and a readable fallback name', () => {
     const payload = makeRawPayload({
       players: [
