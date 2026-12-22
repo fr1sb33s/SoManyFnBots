@@ -1588,6 +1588,7 @@ h2 {
 .match-side {
   grid-column: 3;
   grid-row: 1;
+  align-self: end;
   justify-self: end;
   display: flex;
   align-items: center;
