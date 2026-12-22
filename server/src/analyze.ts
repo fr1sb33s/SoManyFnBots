@@ -12,6 +12,7 @@ import type {
   MatchPlayer,
   MatchSummary,
   MatchTeam,
+  OpponentDeviceCounts,
   OpponentReport,
   OwnerSummary,
   PlaylistInfo,
@@ -282,6 +283,23 @@ function resolveOwnerEliminatedBy(
   return result;
 }
 
+const PC_PLATFORMS = new Set(['WIN', 'MAC', 'LNX']);
+const CONSOLE_PLATFORMS = new Set(['PSN', 'PS3', 'PS4', 'PS5', 'XBL', 'X360', 'XSX', 'XBO', 'XBX']);
+// Switch is grouped with mobile players for the compact device icon, matching the web UI.
+const MOBILE_PLATFORMS = new Set(['SWT', 'AND', 'IOS', 'MOB', 'KRN']);
+
+/** Maps replay platform codes to the compact device groups shown on match cards. */
+export function deviceForPlatform(
+  platform: string | null | undefined,
+): keyof OpponentDeviceCounts | null {
+  const key = platform?.trim().toUpperCase();
+  if (!key) return null;
+  if (CONSOLE_PLATFORMS.has(key)) return 'console';
+  if (PC_PLATFORMS.has(key)) return 'pc';
+  if (MOBILE_PLATFORMS.has(key)) return 'mobile';
+  return null;
+}
+
 function compareNullableNumberAsc(a: number | null, b: number | null): number {
   if (a === null && b === null) return 0;
   if (a === null) return 1;
@@ -467,6 +485,14 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
   };
 
   // Only tracked participants contribute to team counts and team rosters.
+  const opponentDevices: OpponentDeviceCounts = { console: 0, pc: 0, mobile: 0 };
+  for (const player of matchPlayers) {
+    if (player.isBot || player.isReplayOwner) continue;
+    if (ownerTeamIndex !== null && player.teamIndex === ownerTeamIndex) continue;
+    const device = deviceForPlatform(player.platform);
+    if (device) opponentDevices[device] += 1;
+  }
+
   const teamCounts = new Map<number, { real: number; bots: number; names: string[] }>();
   for (const player of matchPlayers) {
     if (player.teamIndex == null) continue;
@@ -516,6 +542,7 @@ export function buildMatch(payload: RawReplayPayload, meta: BuildMatchMeta): Mat
     owner,
     eliminatedBy,
     eliminationBreakdown,
+    opponentDevices,
     stats,
     players: matchPlayers,
     teams: matchTeams,

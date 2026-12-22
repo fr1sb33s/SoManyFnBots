@@ -3,6 +3,7 @@ import {
   MAX_LOBBY_PLAYERS,
   buildMatch,
   classifyParticipant,
+  deviceForPlatform,
   formatPlaylist,
   parseRelease,
   sortSummaries,
@@ -408,6 +409,45 @@ describe('owner eliminations', () => {
 });
 
 
+
+describe('opponentDevices', () => {
+  it('maps replay platform codes to console, PC and mobile groups', () => {
+    expect(deviceForPlatform('WIN')).toBe('pc');
+    expect(deviceForPlatform('mac')).toBe('pc');
+    expect(deviceForPlatform('LNX')).toBe('pc');
+    for (const code of ['PSN', 'PS3', 'PS4', 'PS5', 'XBL', 'X360', 'XSX', 'XBO', 'XBX']) {
+      expect(deviceForPlatform(code)).toBe('console');
+    }
+    for (const code of ['SWT', 'AND', 'IOS', 'MOB', 'KRN']) {
+      expect(deviceForPlatform(code)).toBe('mobile');
+    }
+    expect(deviceForPlatform(null)).toBeNull();
+    expect(deviceForPlatform('   ')).toBeNull();
+    expect(deviceForPlatform('UNKNOWN')).toBeNull();
+  });
+
+  it('counts real opponents by device, excluding the owner, teammates and bots', () => {
+    const payload = makeRawPayload({
+      players: [
+        makePlayer({ index: 1, playerId: 'OWNER', epicId: 'OWNER', name: 'Owner', isReplayOwner: true, teamIndex: 3, platform: 'WIN' }),
+        makePlayer({ index: 2, playerId: 'MATE', epicId: 'MATE', name: 'Mate', teamIndex: 3, platform: 'PS5' }),
+        makePlayer({ index: 3, playerId: 'CONSOLE-1', epicId: 'CONSOLE-1', name: 'Console One', teamIndex: 7, platform: 'PS5' }),
+        makePlayer({ index: 4, playerId: 'CONSOLE-2', epicId: 'CONSOLE-2', name: 'Console Two', teamIndex: 7, platform: 'xsx' }),
+        makePlayer({ index: 5, playerId: 'PC-1', epicId: 'PC-1', name: 'PC One', teamIndex: 8, platform: 'WIN' }),
+        makePlayer({ index: 6, playerId: 'PC-2', epicId: 'PC-2', name: 'PC Two', teamIndex: 8, platform: 'MAC' }),
+        makePlayer({ index: 7, playerId: 'MOBILE-1', epicId: 'MOBILE-1', name: 'Mobile One', teamIndex: 9, platform: 'SWT' }),
+        makePlayer({ index: 8, playerId: 'MOBILE-2', epicId: 'MOBILE-2', name: 'Mobile Two', teamIndex: 9, platform: 'IOS' }),
+        makePlayer({ index: 9, playerId: 'bot-1', botId: 'bot-1', name: 'Bot Pal', isBot: true, teamIndex: 10, platform: 'WIN' }),
+        makePlayer({ index: 10, playerId: null, epicId: null, botId: null, name: 'Guard', isBot: true, teamIndex: 2, platform: 'PS5' }),
+        makePlayer({ index: 11, playerId: 'ODD', epicId: 'ODD', name: 'Odd', teamIndex: 11, platform: null }),
+      ],
+    });
+
+    const match = buildMatch(payload, meta);
+    expect(match.opponentDevices).toEqual({ console: 2, pc: 2, mobile: 2 });
+    expect(toSummary(match).opponentDevices).toEqual({ console: 2, pc: 2, mobile: 2 });
+  });
+});
 
 describe('eliminationBreakdown', () => {
   it('splits owner and real-teammate eliminations into real, bot and NPC victims', () => {

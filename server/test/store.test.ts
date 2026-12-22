@@ -39,6 +39,7 @@ describe('MatchStore (SQLite)', () => {
       await second.init();
       expect(second.list()).toEqual([toSummary(detail)]);
       expect(second.get(detail.id)).toEqual(detail);
+      expect(second.list()[0].opponentDevices).toEqual({ console: 0, pc: 1, mobile: 0 });
       expect(second.findByFingerprint(detail.fingerprint)?.id).toBe(detail.id);
       expect(second.listDetails()).toHaveLength(1);
       expect(second.opponentReport().opponents.map((o) => o.playerId)).toEqual(['RIVAL']);
@@ -83,6 +84,7 @@ describe('MatchStore (SQLite)', () => {
       delete (legacy as unknown as Record<string, unknown>).eliminations;
       delete (legacy as unknown as Record<string, unknown>).uploadVersion;
       delete (legacy as unknown as Record<string, unknown>).eliminationBreakdown;
+      delete (legacy as unknown as Record<string, unknown>).opponentDevices;
 
       const legacyPath = path.join(dir, 'matches.json');
       const legacyRaw = JSON.stringify({ version: 1, matches: [legacy] }, null, 2);
@@ -97,6 +99,7 @@ describe('MatchStore (SQLite)', () => {
       expect(migrated).toEqual({ ...legacy, uploadVersion: 0 });
       expect('eliminatedBy' in migrated).toBe(false);
       expect('eliminations' in migrated).toBe(false);
+      expect('opponentDevices' in migrated).toBe(false);
       expect('playerId' in migrated.players[0]).toBe(false);
       expect(first.opponentReport()).toEqual({ opponents: [], analyzedMatches: 0, legacyMatches: 1 });
 
@@ -200,10 +203,11 @@ describe('MatchStore (SQLite)', () => {
       store.close();
 
       const check = new Database(dbPath);
-      expect(Number(check.pragma('user_version', { simple: true }))).toBe(5);
+      expect(Number(check.pragma('user_version', { simple: true }))).toBe(6);
       const columns = check.prepare('PRAGMA table_info(matches)').all() as Array<{ name: string }>;
       expect(columns.some((column) => column.name === 'upload_version')).toBe(true);
       expect(columns.some((column) => column.name === 'elimination_breakdown_json')).toBe(true);
+      expect(columns.some((column) => column.name === 'opponent_devices_json')).toBe(true);
       const tables = check
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as Array<{ name: string }>;

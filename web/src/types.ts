@@ -78,6 +78,8 @@ export interface MatchSummary {
   eliminatedBy?: MatchEliminator | null;
   /** Owner + teammate eliminations split by victim kind (real/bot/NPC). */
   eliminationBreakdown?: EliminationBreakdown;
+  /** Tracked real opponents (owner and teammates excluded) by device group. */
+  opponentDevices?: OpponentDeviceCounts;
   favoritePlayers?: FavoritePlayerRef[];
   stats: RawStats | null;
 }
@@ -139,6 +141,12 @@ export interface TeammateEliminationCounts extends EliminationCounts {
 export interface EliminationBreakdown {
   owner: EliminationCounts;
   teammates: TeammateEliminationCounts[];
+}
+
+export interface OpponentDeviceCounts {
+  console: number;
+  pc: number;
+  mobile: number;
 }
 
 export interface MatchDetail extends MatchSummary {
