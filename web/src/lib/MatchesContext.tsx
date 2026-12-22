@@ -31,6 +31,11 @@ interface MatchesContextValue {
   dismissImport: (id: string) => void;
   removeMatch: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
+  /** True when the one-minute auto-refresh timer is enabled. */
+  autoRefresh: boolean;
+  toggleAutoRefresh: () => void;
+  /** Increments after every successful refresh, so pages can reload live data. */
+  dataVersion: number;
 }
 
 const MatchesContext = createContext<MatchesContextValue | null>(null);
@@ -40,6 +45,9 @@ export function useMatches(): MatchesContextValue {
   if (!value) throw new Error('useMatches must be used inside <MatchesProvider>');
   return value;
 }
+
+const AUTO_REFRESH_INTERVAL_MS = 60_000;
+const AUTO_REFRESH_STORAGE_KEY = 'smfb:auto-refresh';
 
 let importCounter = 0;
 function nextImportId(): string {
@@ -69,6 +77,14 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
   const [matches, setMatches] = useState<MatchSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [imports, setImports] = useState<ImportItem[]>([]);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const inputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timersRef = useRef<number[]>([]);
@@ -104,10 +120,32 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
       const list = await api.listMatches();
       setMatches(list);
       setLoadError(null);
+      setDataVersion((version) => version + 1);
     } catch (error) {
       setLoadError(friendlyError(error));
     }
   }, []);
+
+  const toggleAutoRefresh = useCallback(() => {
+    setAutoRefresh((enabled) => !enabled);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, autoRefresh ? '1' : '0');
+    } catch {
+      // Ignore storage failures (private mode / blocked storage).
+    }
+  }, [autoRefresh]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    void refresh();
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, AUTO_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, refresh]);
 
   const pickFiles = useCallback(() => {
     inputRef.current?.click();
@@ -180,8 +218,32 @@ export function MatchesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<MatchesContextValue>(
-    () => ({ matches, loadError, imports, pickFiles, importFiles, dismissImport, removeMatch, refresh }),
-    [matches, loadError, imports, pickFiles, importFiles, dismissImport, removeMatch, refresh],
+    () => ({
+      matches,
+      loadError,
+      imports,
+      pickFiles,
+      importFiles,
+      dismissImport,
+      removeMatch,
+      refresh,
+      autoRefresh,
+      toggleAutoRefresh,
+      dataVersion,
+    }),
+    [
+      matches,
+      loadError,
+      imports,
+      pickFiles,
+      importFiles,
+      dismissImport,
+      removeMatch,
+      refresh,
+      autoRefresh,
+      toggleAutoRefresh,
+      dataVersion,
+    ],
   );
 
   return (

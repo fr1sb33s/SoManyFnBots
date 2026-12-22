@@ -53,7 +53,7 @@ function shareLabel(part: number, whole: number): string {
 
 export function MatchPage() {
   const { id } = useParams<{ id: string }>();
-  const { removeMatch } = useMatches();
+  const { removeMatch, dataVersion } = useMatches();
   const navigate = useNavigate();
 
   const [match, setMatch] = useState<MatchDetail | null>(null);
@@ -114,6 +114,30 @@ export function MatchPage() {
       cancelled = true;
     };
   }, [id, reloadKey]);
+
+  // Auto-refresh: silently reload the open match report when dataVersion ticks.
+  useEffect(() => {
+    if (!id || dataVersion === 0) return;
+    let cancelled = false;
+    api
+      .getMatch(id)
+      .then((data) => {
+        if (cancelled) return;
+        setMatch(data);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setMatch(null);
+          setError({ message: friendlyError(err), status: 404 });
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, dataVersion]);
 
   const handleDelete = async () => {
     if (!match) return;

@@ -375,6 +375,56 @@ code {
   color: var(--accent);
 }
 
+.auto-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.auto-refresh-btn:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.auto-refresh-btn svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.auto-refresh-btn.is-active {
+  border-color: rgba(200, 255, 62, 0.4);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.auto-refresh-btn.is-active svg {
+  color: var(--accent);
+}
+
+.auto-refresh-status {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.auto-refresh-btn.is-active .auto-refresh-status {
+  color: var(--accent);
+}
+
 .main-inner {
   width: 100%;
   max-width: 1260px;
