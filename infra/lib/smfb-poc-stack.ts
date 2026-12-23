@@ -6,6 +6,7 @@ import {
   Duration,
   IgnoreMode,
   RemovalPolicy,
+  SecretValue,
   Size,
   Stack,
   type StackProps,
@@ -21,7 +22,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
@@ -119,15 +119,16 @@ export class SmfbPocStack extends Stack {
       cognitoDomain: { domainPrefix: cognitoDomainPrefix },
     });
 
-    const googleSecret = secretsmanager.Secret.fromSecretNameV2(
-      this,
-      'GoogleOAuthSecret',
-      googleSecretName,
-    );
+    // Reference the secret by NAME (not partial ARN). Secrets Manager dynamic
+    // references using a partial ARN can fail with ResourceNotFoundException.
     const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
       userPool,
-      clientId: googleSecret.secretValueFromJson('client_id').unsafeUnwrap(),
-      clientSecretValue: googleSecret.secretValueFromJson('client_secret'),
+      clientId: SecretValue.secretsManager(googleSecretName, {
+        jsonField: 'client_id',
+      }).unsafeUnwrap(),
+      clientSecretValue: SecretValue.secretsManager(googleSecretName, {
+        jsonField: 'client_secret',
+      }),
       scopes: ['openid', 'email', 'profile'],
       attributeMapping: {
         email: cognito.ProviderAttribute.GOOGLE_EMAIL,
