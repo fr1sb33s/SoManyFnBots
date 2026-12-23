@@ -184,7 +184,7 @@ export class ReplayWatcher {
       return;
     }
 
-    const previous = this.options.store.getWatchedFile(filePath);
+    const previous = await this.options.store.getWatchedFile(filePath);
     const sameInput =
       previous !== undefined &&
       previous.size === size &&
@@ -230,7 +230,7 @@ export class ReplayWatcher {
         attempts: 0,
         lastAttemptAt: attemptedAt,
       };
-      this.options.store.upsertWatchedFile(watched);
+      await this.options.store.upsertWatchedFile(watched);
       if (result.reparsed) {
         stats.reparsed += 1;
         this.logger.log(`[watch] Reparsed ${fileName} with upload version ${this.options.uploadVersion}`);
@@ -256,7 +256,7 @@ export class ReplayWatcher {
         attempts,
         lastAttemptAt: attemptedAt,
       };
-      this.options.store.upsertWatchedFile(watched);
+      await this.options.store.upsertWatchedFile(watched);
       stats.failed += 1;
       this.logger.warn(`[watch] Could not import ${fileName} (attempt ${attempts}): ${message}`);
     }

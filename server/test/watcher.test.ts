@@ -1,11 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
-import { MatchStore } from '../src/store.js';
 import type { RawReplayPayload } from '../src/types.js';
 import { ReplayWatcher } from '../src/watcher.js';
+import { TestDynamo } from './dynamo-helper.js';
 import { makeRawPayload } from './helpers.js';
 
 class FileDecoder implements ReplayDecoder {
@@ -35,14 +35,22 @@ async function writeReplay(filePath: string, content: string, mtimeMs: number): 
   await utimes(filePath, date, date);
 }
 
-async function withWatchDir<T>(fn: (paths: { base: string; watchDir: string; dbPath: string }) => Promise<T>): Promise<T> {
+const dynamo = new TestDynamo();
+
+beforeAll(async () => {
+  await dynamo.start();
+});
+
+afterAll(async () => {
+  await dynamo.stop();
+});
+
+async function withWatchDir<T>(fn: (paths: { base: string; watchDir: string }) => Promise<T>): Promise<T> {
   const base = await mkdtemp(path.join(os.tmpdir(), 'smfb-watch-'));
   const watchDir = path.join(base, 'watch');
-  const dbPath = path.join(base, 'so-many-fn-bots.db');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(watchDir, { recursive: true });
   try {
-    return await fn({ base, watchDir, dbPath });
+    return await fn({ base, watchDir });
   } finally {
     await rm(base, { recursive: true, force: true });
   }
@@ -50,7 +58,7 @@ async function withWatchDir<T>(fn: (paths: { base: string; watchDir: string; dbP
 
 describe('ReplayWatcher', () => {
   it('imports settled replays, waits for in-progress files, ignores others and never deletes sources', async () => {
-    await withWatchDir(async ({ watchDir, dbPath }) => {
+    await withWatchDir(async ({ watchDir }) => {
       const nowMs = Date.UTC(2026, 5, 1, 12, 0, 0);
       const old = nowMs - 120_000;
       const settledFile = path.join(watchDir, 'settled.replay');
@@ -60,8 +68,7 @@ describe('ReplayWatcher', () => {
       await writeReplay(inProgressFile, 'still recording', nowMs);
       await writeReplay(notesFile, 'not a replay', old);
 
-      const store = new MatchStore(dbPath);
-      await store.init();
+      const store = await dynamo.createStore();
       const decoder = new FileDecoder();
       decoder.payloads.set('settled.replay', payloadFor('session-settled'));
       decoder.payloads.set('in-progress.replay', payloadFor('session-in-progress'));
@@ -82,14 +89,14 @@ describe('ReplayWatcher', () => {
         '[watch] Scan: 2 replay files — 1 imported, 1 waiting for writes to settle',
       );
       expect(decoder.calls).toBe(1);
-      expect(store.list().map((m) => m.sourceFile)).toEqual(['settled.replay']);
-      expect(store.list()[0]).toMatchObject({ uploadVersion: 1 });
-      expect(store.getWatchedFile(settledFile)).toMatchObject({ status: 'imported', attempts: 0, uploadVersion: 1 });
-      expect(store.getWatchedFile(inProgressFile)).toBeUndefined();
+      expect((await store.list()).map((m) => m.sourceFile)).toEqual(['settled.replay']);
+      expect((await store.list())[0]).toMatchObject({ uploadVersion: 1 });
+      expect(await store.getWatchedFile(settledFile)).toMatchObject({ status: 'imported', attempts: 0, uploadVersion: 1 });
+      expect(await store.getWatchedFile(inProgressFile)).toBeUndefined();
       expect(await readFile(settledFile, 'utf8')).toBe('settled replay bytes');
       expect(await readFile(inProgressFile, 'utf8')).toBe('still recording');
       expect(await readdir(watchDir)).toEqual(['in-progress.replay', 'notes.txt', 'settled.replay']);
-      expect(store.listDetails()[0].uploadVersion).toBe(1);
+      expect((await store.listDetails())[0].uploadVersion).toBe(1);
 
       // Unchanged files are not decoded again, and every scan logs a summary.
       await watcher.scan();
@@ -110,7 +117,7 @@ describe('ReplayWatcher', () => {
       await writeReplay(inProgressFile, 'still recording', old);
       await watcher.scan();
       expect(decoder.calls).toBe(2);
-      expect(store.list().map((m) => m.sourceFile).sort()).toEqual(['in-progress.replay', 'settled.replay']);
+      expect((await store.list()).map((m) => m.sourceFile).sort()).toEqual(['in-progress.replay', 'settled.replay']);
       expect(await readFile(inProgressFile, 'utf8')).toBe('still recording');
       expect(await readdir(watchDir)).toEqual(['in-progress.replay', 'notes.txt', 'settled.replay']);
       await watcher.stop();
@@ -119,14 +126,13 @@ describe('ReplayWatcher', () => {
   });
 
   it('reimports when the upload version changes and when file contents change', async () => {
-    await withWatchDir(async ({ watchDir, dbPath }) => {
+    await withWatchDir(async ({ watchDir }) => {
       const nowMs = Date.UTC(2026, 5, 1, 12, 0, 0);
       const old = nowMs - 120_000;
       const file = path.join(watchDir, 'match.replay');
       await writeReplay(file, 'v1 bytes', old);
 
-      const store = new MatchStore(dbPath);
-      await store.init();
+      const store = await dynamo.createStore();
       const decoder = new FileDecoder();
       decoder.payloads.set('match.replay', payloadFor('session-versioned', 4));
 
@@ -141,8 +147,8 @@ describe('ReplayWatcher', () => {
         logger: { log: (m) => logs.push(m), warn: (m) => logs.push(m) },
       });
       await first.scan();
-      expect(store.list()).toHaveLength(1);
-      expect(store.list()[0].uploadVersion).toBe(1);
+      expect(await store.list()).toHaveLength(1);
+      expect((await store.list())[0].uploadVersion).toBe(1);
       expect(await readFile(file, 'utf8')).toBe('v1 bytes');
 
       // Bump the upload version: the unchanged file is reparsed and updated.
@@ -157,9 +163,10 @@ describe('ReplayWatcher', () => {
       });
       await second.scan();
       expect(decoder.calls).toBe(2);
-      expect(store.list()).toHaveLength(1);
-      expect(store.get(store.list()[0].id)?.uploadVersion).toBe(2);
-      expect(store.getWatchedFile(file)).toMatchObject({ status: 'imported', uploadVersion: 2 });
+      expect(await store.list()).toHaveLength(1);
+      const reparsed = await store.list();
+      expect((await store.get(reparsed[0].id))?.uploadVersion).toBe(2);
+      expect(await store.getWatchedFile(file)).toMatchObject({ status: 'imported', uploadVersion: 2 });
       expect(logs.some((line) => line.includes('Reparsed match.replay'))).toBe(true);
       expect(await readFile(file, 'utf8')).toBe('v1 bytes');
 
@@ -168,8 +175,8 @@ describe('ReplayWatcher', () => {
       decoder.payloads.set('match.replay', payloadFor('session-changed', 7));
       await second.scan();
       expect(decoder.calls).toBe(3);
-      expect(store.list()).toHaveLength(2);
-      expect(store.getWatchedFile(file)).toMatchObject({ status: 'imported', uploadVersion: 2 });
+      expect(await store.list()).toHaveLength(2);
+      expect(await store.getWatchedFile(file)).toMatchObject({ status: 'imported', uploadVersion: 2 });
       expect(await readFile(file, 'utf8')).toBe('v2 bytes changed');
       await second.stop();
       store.close();
@@ -177,13 +184,12 @@ describe('ReplayWatcher', () => {
   });
 
   it('records decode failures, backs off retries, and picks the file up once it becomes decodable', async () => {
-    await withWatchDir(async ({ watchDir, dbPath }) => {
+    await withWatchDir(async ({ watchDir }) => {
       let nowMs = Date.UTC(2026, 5, 1, 12, 0, 0);
       const file = path.join(watchDir, 'partial.replay');
       await writeReplay(file, 'partial bytes', nowMs - 120_000);
 
-      const store = new MatchStore(dbPath);
-      await store.init();
+      const store = await dynamo.createStore();
       const decoder = new FileDecoder();
       decoder.payloads.set('partial.replay', new ReplayDecodeError('This replay could not be decoded: Invalid replay file'));
       const warnings: string[] = [];
@@ -202,8 +208,8 @@ describe('ReplayWatcher', () => {
 
       await watcher.scan();
       expect(decoder.calls).toBe(1);
-      expect(store.list()).toEqual([]);
-      expect(store.getWatchedFile(file)).toMatchObject({
+      expect(await store.list()).toEqual([]);
+      expect(await store.getWatchedFile(file)).toMatchObject({
         status: 'error',
         attempts: 1,
         error: 'This replay could not be decoded: Invalid replay file',
@@ -219,7 +225,7 @@ describe('ReplayWatcher', () => {
       nowMs += 600;
       await watcher.scan();
       expect(decoder.calls).toBe(2);
-      expect(store.getWatchedFile(file)).toMatchObject({ status: 'error', attempts: 2 });
+      expect(await store.getWatchedFile(file)).toMatchObject({ status: 'error', attempts: 2 });
       expect(warnings).toHaveLength(2);
       expect(warnings[1]).toContain('attempt 2');
 
@@ -232,8 +238,8 @@ describe('ReplayWatcher', () => {
       decoder.payloads.set('partial.replay', payloadFor('session-recovered'));
       await watcher.scan();
       expect(decoder.calls).toBe(3);
-      expect(store.list().map((m) => m.sourceFile)).toEqual(['partial.replay']);
-      expect(store.getWatchedFile(file)).toMatchObject({ status: 'imported', attempts: 0, error: null });
+      expect((await store.list()).map((m) => m.sourceFile)).toEqual(['partial.replay']);
+      expect(await store.getWatchedFile(file)).toMatchObject({ status: 'imported', attempts: 0, error: null });
       expect(await readFile(file, 'utf8')).toBe('complete valid replay');
       await watcher.stop();
       store.close();

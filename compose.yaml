@@ -1,20 +1,40 @@
 services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    container_name: so-many-fn-bots-dynamodb
+    working_dir: /home/dynamodblocal
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    ports:
+      # Reachable from the host for local tooling; the app uses the service name.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Persist the local DynamoDB library across container restarts.
+      - ./data/dynamodb:/home/dynamodblocal/data
+    restart: unless-stopped
+
   so-many-fn-bots:
     build: .
     image: so-many-fn-bots:local
     container_name: so-many-fn-bots
+    depends_on:
+      - dynamodb
     ports:
       # Bound to host loopback only: So Many Fn Bots stays local to this machine.
       - "127.0.0.1:8787:8787"
     environment:
+      # Local DynamoDB table. Auto-created on first start. The server uses the
+      # default user partition until authentication is added.
+      SMFB_DYNAMODB_ENDPOINT: http://dynamodb:8000
+      SMFB_DYNAMODB_TABLE: so-many-fn-bots
+      SMFB_DYNAMODB_REGION: us-east-1
+      SMFB_USER_ID: local
       # Poll the mounted Fortnite Demos folder and import finished replays.
       SMFB_WATCH_DIR: /watch
       SMFB_WATCH_INTERVAL_MS: "60000"
       SMFB_WATCH_SETTLE_MS: "30000"
     volumes:
-      # Bind mount the host data folder instead of a managed Docker volume.
-      # SQLite also keeps -wal/-shm sidecar files beside so-many-fn-bots.db, so the
-      # whole folder is mounted rather than a single database file.
+      # Host data folder: temporary uploads and a pre-DynamoDB SQLite library
+      # (so-many-fn-bots.db), which is imported into DynamoDB once on startup.
       - ./data:/app/data
       # Read-only mount of Fortnite's replay folder (set FORTNITE_DEMOS_DIR in
       # .env). So Many Fn Bots only reads from /watch and never deletes replay files.

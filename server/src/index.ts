@@ -63,8 +63,23 @@ try {
   process.exit(1);
 }
 
-const dbPath = path.join(dataDir, 'so-many-fn-bots.db');
-const store = new MatchStore(dbPath);
+const dynamoTable = readEnv('DYNAMODB_TABLE')?.trim() || 'so-many-fn-bots';
+const dynamoEndpoint = readEnv('DYNAMODB_ENDPOINT')?.trim() || undefined;
+const dynamoRegion = readEnv('DYNAMODB_REGION')?.trim() || process.env.AWS_REGION || 'us-east-1';
+const userId = readEnv('USER_ID')?.trim() || 'local';
+const legacySqliteCandidates = [
+  path.join(dataDir, 'so-many-fn-bots.db'),
+  path.join(dataDir, 'droplens.db'),
+];
+const legacySqlitePath = legacySqliteCandidates.find((candidate) => existsSync(candidate)) ?? null;
+
+const store = new MatchStore({
+  tableName: dynamoTable,
+  endpoint: dynamoEndpoint,
+  region: dynamoRegion,
+  userId,
+  legacySqlitePath,
+});
 await store.init();
 
 const decoder = new DotnetReplayDecoder(dotnetPath, parserDll, decodeTimeoutMs);
@@ -110,7 +125,12 @@ if (!hasDotnet10Runtime) {
 const server = app.listen(port, host, () => {
   console.log(`\n  So Many Fn Bots is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   console.log(`  Data folder: ${dataDir}`);
-  console.log(`  Library database: ${dbPath}`);
+  console.log(
+    `  DynamoDB table: ${dynamoTable}${dynamoEndpoint ? ` at ${dynamoEndpoint}` : ''} (user "${userId}")`,
+  );
+  if (legacySqlitePath) {
+    console.log(`  Legacy SQLite library (auto-migrated once): ${legacySqlitePath}`);
+  }
   console.log(`  Upload version: ${uploadVersion} (${versionsPath})`);
   if (watcher) {
     console.log(

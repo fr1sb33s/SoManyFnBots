@@ -3,7 +3,10 @@
 # So Many Fn Bots — self-contained image with the .NET 10 runtime and Node.js 22.
 #
 #   docker build -t so-many-fn-bots .
-#   docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/data:/app/data" so-many-fn-bots
+#   docker run --rm -p 127.0.0.1:8787:8787 \
+#     -e SMFB_DYNAMODB_ENDPOINT=http://host.docker.internal:8000 \
+#     -e SMFB_DYNAMODB_TABLE=so-many-fn-bots \
+#     -v "$PWD/data:/app/data" so-many-fn-bots
 #
 # The API listens on 0.0.0.0 *inside* the container (required for port
 # publishing); publish it to 127.0.0.1 only so it stays local to your machine.
@@ -74,6 +77,7 @@ ENV NODE_ENV=production \
     PORT=8787 \
     HOST=0.0.0.0 \
     SMFB_DATA_DIR=/app/data \
+    SMFB_DYNAMODB_TABLE=so-many-fn-bots \
     DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1
@@ -82,7 +86,8 @@ WORKDIR /app
 
 # Runtime pieces only: compiled server, built web app, published decoder, deps.
 COPY --from=node-deps --chown=node:node /src/node_modules ./node_modules
-# better-sqlite3 may be nested under the server workspace rather than hoisted.
+# better-sqlite3 (used for the one-time legacy SQLite import) may be nested
+# under the server workspace rather than hoisted.
 COPY --from=node-deps --chown=node:node /src/server/node_modules ./server/node_modules
 COPY --from=node-build --chown=node:node /src/server/dist ./server/dist
 COPY --from=node-build --chown=node:node /src/web/dist ./web/dist
@@ -90,10 +95,10 @@ COPY --from=parser-build --chown=node:node /out/parser ./parser/bin/Release/net1
 COPY --chown=node:node server/package.json ./server/package.json
 COPY --chown=node:node versions.txt ./versions.txt
 
-# The SQLite library (data/so-many-fn-bots.db), a legacy data/matches.json for one-time
-# migration, and temporary uploads live here. Bind-mount a host folder on
-# /app/data (e.g. -v "$PWD/data:/app/data" or compose's ./data:/app/data) to
-# keep your library across container rebuilds.
+# Temporary uploads and any pre-DynamoDB SQLite library (imported once) live
+# here. The match library itself is in DynamoDB (DynamoDB Local in compose.yaml
+# or real AWS DynamoDB when SMFB_DYNAMODB_ENDPOINT is unset). Bind-mount host
+# ./data on /app/data to keep uploads/backups across container rebuilds.
 RUN mkdir -p /app/data && chown -R node:node /app/data
 
 USER node

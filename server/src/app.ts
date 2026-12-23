@@ -73,47 +73,71 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
     res.json({ ok: true, name: 'so-many-fn-bots', version: '0.1.0' });
   });
 
-  app.get('/api/matches', (_req, res) => {
-    res.json({ matches: store.list() });
-  });
+  app.get(
+    '/api/matches',
+    asyncHandler(async (_req, res) => {
+      res.json({ matches: await store.list() });
+    }),
+  );
 
-  app.get('/api/opponents', (_req, res) => {
-    res.json(store.opponentReport());
-  });
+  app.get(
+    '/api/opponents',
+    asyncHandler(async (_req, res) => {
+      res.json(await store.opponentReport());
+    }),
+  );
 
-  app.get('/api/favorites', (_req, res) => {
-    res.json({ favorites: store.listFavorites() });
-  });
+  app.get(
+    '/api/favorites',
+    asyncHandler(async (_req, res) => {
+      res.json({ favorites: await store.listFavorites() });
+    }),
+  );
 
-  app.post('/api/favorites', (req, res, next) => {
-    const body = req.body as { playerId?: unknown; name?: unknown } | undefined;
-    const playerId = typeof body?.playerId === 'string' ? body.playerId.trim() : '';
-    const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (!playerId || !name || playerId.length > 200 || name.length > 120) {
-      next(new HttpError(400, 'BAD_FAVORITE', 'Provide both a player ID (max 200 chars) and a username (max 120 chars).'));
-      return;
-    }
-    const result = store.addFavorite(playerId, name);
-    res.status(result.created ? 201 : 200).json(result);
-  });
+  app.post(
+    '/api/favorites',
+    asyncHandler(async (req, res, next) => {
+      const body = req.body as { playerId?: unknown; name?: unknown } | undefined;
+      const playerId = typeof body?.playerId === 'string' ? body.playerId.trim() : '';
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!playerId || !name || playerId.length > 200 || name.length > 120) {
+        next(
+          new HttpError(
+            400,
+            'BAD_FAVORITE',
+            'Provide both a player ID (max 200 chars) and a username (max 120 chars).',
+          ),
+        );
+        return;
+      }
+      const result = await store.addFavorite(playerId, name);
+      res.status(result.created ? 201 : 200).json(result);
+    }),
+  );
 
-  app.delete('/api/favorites/:playerId', (req, res, next) => {
-    const removed = store.removeFavorite(String(req.params.playerId));
-    if (!removed) {
-      next(new HttpError(404, 'FAVORITE_NOT_FOUND', 'That player is not in your favorites.'));
-      return;
-    }
-    res.json({ ok: true });
-  });
+  app.delete(
+    '/api/favorites/:playerId',
+    asyncHandler(async (req, res, next) => {
+      const removed = await store.removeFavorite(String(req.params.playerId));
+      if (!removed) {
+        next(new HttpError(404, 'FAVORITE_NOT_FOUND', 'That player is not in your favorites.'));
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
 
-  app.get('/api/matches/:id', (req, res, next) => {
-    const match = store.get(req.params.id);
-    if (!match) {
-      next(new HttpError(404, 'MATCH_NOT_FOUND', 'That match is not in your library.'));
-      return;
-    }
-    res.json({ match });
-  });
+  app.get(
+    '/api/matches/:id',
+    asyncHandler(async (req, res, next) => {
+      const match = await store.get(String(req.params.id));
+      if (!match) {
+        next(new HttpError(404, 'MATCH_NOT_FOUND', 'That match is not in your library.'));
+        return;
+      }
+      res.json({ match });
+    }),
+  );
 
   app.delete(
     '/api/matches/:id',

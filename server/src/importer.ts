@@ -54,15 +54,16 @@ export async function importReplayFile({
     uploadVersion,
   });
 
-  const existing = store.findByFingerprint(detail.fingerprint);
+  const existing = await store.findByFingerprint(detail.fingerprint);
   if (existing) {
     if (existing.uploadVersion !== uploadVersion) {
       await store.replace(existing.id, detail);
-      return { match: toSummary(store.get(existing.id) ?? detail), duplicate: false, reparsed: true };
+      const replaced = await store.get(existing.id);
+      return { match: toSummary(replaced ?? detail), duplicate: false, reparsed: true };
     }
     return { match: toSummary(existing), duplicate: true };
   }
 
   await store.add(detail);
-  return { match: toSummary(store.get(detail.id) ?? detail), duplicate: false };
+  return { match: toSummary((await store.get(detail.id)) ?? detail), duplicate: false };
 }

@@ -20,7 +20,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Versioned uploads.** Every stored match records which upload version decoded it (`versions.txt`). Re-uploading a match decoded by an older version reparses it automatically and updates the record, so newly added fields are picked up without deleting it first.
 - **Automatic import.** Mount Fortnite's Demos folder read-only and So Many Fn Bots polls it on a schedule, importing finished matches automatically while waiting for in-progress recordings to settle — and never touching or deleting source replays.
 - **Frictionless import.** Drag and drop one or many `.replay` files anywhere on the window, or click **Import replays**. Uploads are processed one at a time with progress toasts. Duplicate matches are detected automatically and don't get added twice.
-- **A library that stays yours.** Matches live in a local SQLite database at `data/so-many-fn-bots.db` (with a one-time import of any legacy `matches.json`). Search, filter victories, and delete matches you no longer want.
+- **A library that stays yours.** Matches live in an Amazon DynamoDB table — DynamoDB Local in the default Docker setup — partitioned per user (`USER#<userId>`) so accounts can be added later. Search, filter victories, and delete matches you no longer want. An existing SQLite library at `data/so-many-fn-bots.db` is imported once automatically.
 - **Polished, responsive UI.** Dark navy panels, lime accent, Figtree typeface, skeleton loaders, empty/error states, and a mobile layout down to 390 px wide.
 
 | Lobby with bots | Mobile |
@@ -32,7 +32,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 - **Docker (recommended):** Docker Engine or Docker Desktop with Compose v2. The image bundles Node.js 22 and the .NET 10 runtime, so nothing else is needed on your machine.
 - **Or run from source:** **Node.js ≥ 22.12** and npm (tested with Node 22.12.0, npm 10.9), plus the **.NET 10 SDK** for the C# replay decoder (tested with SDK 10.0.405).
 
-No external database service is required — SQLite is embedded in the local server, and the library is a single file on disk.
+The database is **Amazon DynamoDB**. Docker Compose starts a local **DynamoDB Local** container automatically. When running from source, point `SMFB_DYNAMODB_ENDPOINT` at DynamoDB Local (or omit it and use normal AWS credentials/region for a real DynamoDB table).
 
 ## Quick start
 
@@ -40,13 +40,15 @@ No external database service is required — SQLite is embedded in the local ser
 
 ```bash
 cp .env.example .env              # then edit FORTNITE_DEMOS_DIR to your Fortnite Demos folder
-mkdir -p data                     # host folder for the library (already in the repo)
+mkdir -p data data/dynamodb      # host folders for uploads and DynamoDB Local
 docker compose up -d --build      # build the image and start So Many Fn Bots
 docker compose logs -f            # optional: follow the server logs
 docker compose down               # stop So Many Fn Bots (your library stays in ./data)
 ```
 
-Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your library lives in **`./data/so-many-fn-bots.db`** on the host, bind-mounted to `/app/data` inside the container. Because it is an ordinary host folder, it survives rebuilds, `docker compose down`, and even `docker compose down -v`. Delete `./data/` yourself if you ever want to erase it.
+Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. `compose.yaml` starts two services: **`so-many-fn-bots`** and **`dynamodb`** (`amazon/dynamodb-local`). The server creates the `so-many-fn-bots` table automatically on first start and stores its data in **`./data/dynamodb`** on the host. Because that is an ordinary host folder, it survives rebuilds, `docker compose down`, and even `docker compose down -v`. Delete `./data/dynamodb` (or all of `./data`) if you want to erase your library.
+
+If a pre-DynamoDB SQLite library exists at `./data/so-many-fn-bots.db`, it is imported into DynamoDB once on first start and left in place as a read-only backup.
 
 `compose.yaml` also bind-mounts `FORTNITE_DEMOS_DIR` (from `.env`) read-only at `/watch` and starts the automatic importer. Use the path format your Docker engine understands:
 
@@ -55,14 +57,17 @@ Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. Your 
 
 If `.env` is missing, the watcher simply scans an empty `./data/demos` folder.
 
-The folder (not a single file) is mounted because SQLite keeps `-wal`/`-shm` sidecar files next to `so-many-fn-bots.db`. On Linux, if the container cannot write to `./data`, make sure it is owned by UID 1000 (the image runs as the `node` user): `chown -R 1000:1000 data`.
+On Linux, if the containers cannot write to `./data`, make sure the app can write `./data/uploads` (the image runs as UID 1000 / `node`) and DynamoDB Local can write `./data/dynamodb`; `chown -R 1000:1000 data` is a safe default.
 
-Prefer plain Docker? The same image works without Compose:
+Prefer plain Docker? Start DynamoDB Local (or use a real AWS table) and pass the DynamoDB settings to the app container — Compose is the easiest way to get both services on the same network:
 
 ```bash
 docker build -t so-many-fn-bots .
 docker run -d --name so-many-fn-bots \
   -p 127.0.0.1:8787:8787 \
+  -e SMFB_DYNAMODB_ENDPOINT=http://host.docker.internal:8000 \
+  -e SMFB_DYNAMODB_TABLE=so-many-fn-bots \
+  -e SMFB_DYNAMODB_REGION=us-east-1 \
   -v "$PWD/data:/app/data" \
   so-many-fn-bots
 ```
@@ -77,13 +82,19 @@ What's in the image:
 
 ### From source (Node.js + .NET SDK)
 
+Start the local DynamoDB container first, then run the server against it:
+
 ```bash
+docker compose up -d dynamodb   # DynamoDB Local on http://127.0.0.1:8000
+export SMFB_DYNAMODB_ENDPOINT=http://127.0.0.1:8000
+export SMFB_DYNAMODB_TABLE=so-many-fn-bots
+export SMFB_DYNAMODB_REGION=us-east-1
 npm install          # install server + web dependencies
 npm run build        # build the C# decoder, server and web app
 npm start            # serve So Many Fn Bots at http://127.0.0.1:8787
 ```
 
-Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done.
+Open **http://127.0.0.1:8787**, drop in a `.replay` file, and you're done. To use a real AWS DynamoDB table instead, leave `SMFB_DYNAMODB_ENDPOINT` unset and provide AWS credentials/region through the usual AWS SDK chain.
 
 `npm run build` runs three steps:
 
@@ -135,7 +146,7 @@ What happens on import:
 1. The file is stored temporarily under `<data dir>/uploads/`.
 2. The C# decoder reads it into a trimmed JSON snapshot (schema v2).
 3. The server hashes the file, analyses the snapshot and builds the match record.
-4. The temporary upload is deleted — only the analysed match record is kept in the SQLite library `data/so-many-fn-bots.db`.
+4. The temporary upload is deleted — only the analysed match record is kept in DynamoDB.
 5. The UI updates immediately with a toast (or a readable error if the replay can't be decoded).
 
 Each decoded match takes roughly 1–2 seconds on the sample replays. If the decoder hangs on a damaged or unsupported replay, So Many Fn Bots stops it after 30 seconds and reports an error, so the rest of a bulk import keeps going.
@@ -177,8 +188,8 @@ Click the **Eliminations** tile on a match report to open a list of who the repl
 
 The dashboard's **Favorites** panel lets you save interesting player IDs (for example popular streamers) with a display username:
 
-- **Stored by player ID, displayed by your username.** Favorites live in the SQLite `favorites` table (`player_id`, `name`, `created_at`). Adding the same ID again updates the username while keeping `created_at`.
-- **Seen stats.** Each favorite shows `Not seen yet` or how many of your stored matches they appeared in (matched against tracked real players in `match_players.player_id`, never usernames) and when they were last seen.
+- **Stored by player ID, displayed by your username.** Favorites are DynamoDB items (`FAVORITE#<playerId>`) with `playerId`, `name` and `createdAt`. Adding the same ID again updates the username while keeping `createdAt`.
+- **Seen stats.** Each favorite shows `Not seen yet` or how many of your stored matches they appeared in (matched against tracked real-player IDs saved on each match summary, never usernames) and when they were last seen.
 - **Flags.** If a favorite is in a match, its card gets a star **Favorite** badge, the match report hero shows a favorites-in-lobby banner, and the roster marks that player's row with a **Favorite** badge/highlight.
 - **Live updates.** Adding/removing a favorite refreshes the dashboard/query flags immediately; removing it clears those flags without touching match data.
 
@@ -215,29 +226,36 @@ Setting `SMFB_WATCH_DIR` enables a built-in scheduled poller (no extra container
 
 - **Read-only, never deletes.** Source replays are only opened for reading; the watcher never renames, modifies or deletes them, and Compose mounts `/watch` read-only. HTTP uploads still delete only their own temporary copies in `data/uploads/`.
 - **In-progress recordings.** A `.replay` file is ignored until its size/mtime have been untouched for `SMFB_WATCH_SETTLE_MS` (default 30 s), so matches still being written by the game are not decoded halfway through. Empty files and non-`.replay` files are ignored.
-- **State in SQLite.** Processed file paths, size, mtime, match ID, upload version, attempts and last error are stored in the `watch_files` table (schema v3). Unchanged files already imported at the current upload version are skipped without decoding again.
+- **State in DynamoDB.** Processed file paths, size, mtime, match ID, upload version, attempts and last error are stored as `WATCH#<path>` items in DynamoDB. Unchanged files already imported at the current upload version are skipped without decoding again.
 - **Re-imports.** If a file changes, or `versions.txt` is bumped, the file is decoded again and the stale-version reparse rule refreshes the match. Deleting a match in the UI does not delete its replay or make the watcher re-add an unchanged file.
 - **Failures.** Partial/corrupt files and transient decode errors are recorded and retried with exponential backoff (starting at one scan interval, capped at one hour); a changed file resets the backoff. One bad file never blocks the rest of the folder.
 - **Scan logs.** Every scan logs a summary by default, even when nothing changed or the folder is empty, e.g. `[watch] Scan: 12 replay files — 1 imported, 1 waiting for writes to settle, 10 unchanged`, alongside per-file import/reparse/error lines.
 
 ### Storage
 
-- **Library database:** `<data dir>/so-many-fn-bots.db` (SQLite, WAL mode). Tables: `matches` (summary columns + JSON columns for playlist/build/lobby/result/owner/stats/teams/eliminations/elimination breakdown/device breakdown), `match_players` (one row per tracked player with indexed `player_id`, team and bot flag for fast opponent queries), `favorites` (saved player IDs/usernames), `watch_files` (watcher state) and `meta` (migration markers). `fingerprint` is unique; deleting a match cascades to its player rows.
-- **Schema migrations:** tracked with `PRAGMA user_version` (currently v7, which added `matches.upload_version`, `watch_files`, `favorites`, `elimination_breakdown_json` and `device_breakdown_json`); an older server refuses to open a newer schema rather than corrupting it.
-- **Legacy migration:** on first start, an existing `data/matches.json` (store version 1) is imported once into SQLite, preserving old records exactly (including fields that were absent at the time). The migration marker stops deleted matches from coming back on restart, and `matches.json` is left untouched as a backup. A malformed legacy file stops startup with a clear error instead of being silently ignored.
+- **Library database:** **Amazon DynamoDB** single table, named by `SMFB_DYNAMODB_TABLE` (default `so-many-fn-bots`). The server auto-creates it on first start with on-demand billing if missing (`pk`/`sk` string keys). Every user gets an isolated partition (`pk = USER#<userId>`):
+  - `MATCH#<id>` — match summary (playlist, build, lobby, result, owner, stats, elimination breakdown, device breakdown) plus internal `realPlayerIds` for favorite lookups.
+  - `MATCHDETAIL#<id>` — full roster, teams, owner eliminations and parser library version.
+  - `FAVORITE#<playerId>` — saved favorite ID, display username and `createdAt`.
+  - `WATCH#<path>` — watcher state for automatic folder imports.
+  - `META#...` — per-user migration markers.
+- **Multi-user ready:** all data is partitioned by user ID, and every store method accepts an optional trailing `userId`. The HTTP API has no authentication yet and currently uses `SMFB_USER_ID` (default `local`), so adding accounts later means resolving the authenticated user and passing that ID through — no data-model migration needed.
+- **Dedupe and deletes:** match IDs are deterministic from the replay fingerprint, so `findByFingerprint()` is a direct lookup; deleting a match deletes its summary and detail items.
+- **Local development:** `compose.yaml` runs `amazon/dynamodb-local` on `127.0.0.1:8000` with data under `./data/dynamodb`, and points the app container at `http://dynamodb:8000`. For real AWS, omit `SMFB_DYNAMODB_ENDPOINT` and supply region/credentials through the normal AWS SDK chain.
+- **Legacy SQLite migration:** on first start, if `data/so-many-fn-bots.db` exists, its matches, players, favorites and watcher state are imported once into the default user's DynamoDB partition and marked with a `META#LEGACY_SQLITE_MIGRATED` item. The SQLite file is opened read-only and left untouched as a backup; deleting a migrated match does not bring it back on restart.
 - **No replay or snapshot copies are kept yet:** uploaded `.replay` files are still decoded from `uploads/` and deleted; originals stay in Fortnite's Demos folder. New analysis fields can be backfilled for matches imported after the feature that introduced them by re-importing the original replay.
 
 ### Upload versions
 
 - **`versions.txt`** in the repository root holds the current upload/analysis version (a positive integer; currently `7`). It is committed and copied into the Docker image; the server reads it at startup, logs it, and refuses to start if the file is missing or invalid.
-- **When to bump:** increment the number in `versions.txt` whenever a new field is added to the stored match record or derived from the decoded data. That is separate from the SQLite storage schema version (`PRAGMA user_version`), which tracks table/column migrations.
-- **Recording:** every decoded match stores `uploadVersion` both in the SQLite `matches.upload_version` column and in the match detail/summary API record.
-- **Re-uploading:** if a replay matches an existing fingerprint and the stored `uploadVersion` differs from `versions.txt`, So Many Fn Bots re-decodes the upload, atomically replaces the existing record (players included) and returns it with `reparsed: true`. Re-uploading a current-version match still returns the duplicate response unchanged. Old records migrated from `matches.json` or schema v1 start at `uploadVersion: 0`, so their first re-upload refreshes them.
+- **When to bump:** increment the number in `versions.txt` whenever a new field is added to the stored match record or derived from the decoded data.
+- **Recording:** every decoded match stores `uploadVersion` on its DynamoDB summary/detail items and in the API record.
+- **Re-uploading:** if a replay matches an existing fingerprint and the stored `uploadVersion` differs from `versions.txt`, So Many Fn Bots re-decodes the upload, replaces the existing record (players included) and returns it with `reparsed: true`. Re-uploading a current-version match still returns the duplicate response unchanged. Old records migrated from SQLite with a missing/zero `uploadVersion` start at `0`, so their first re-upload refreshes them.
 
 ### Data & privacy
 
 - The API binds to `127.0.0.1` by default and serves the web app from the same origin; the UI makes no external network requests on its own (fonts and icons are bundled). Real-player names are plain links to FortniteTracker search pages and only contact that site when you click them. In Docker the API listens on `0.0.0.0` only inside the container network, and `compose.yaml` publishes it to host `127.0.0.1` only.
-- Your library is stored in **`data/so-many-fn-bots.db`** (SQLite, WAL mode) both from source and in Docker, where the host `./data` folder is bind-mounted to `/app/data`. It is easy to back up or inspect with any SQLite tool, and is not in git (only a `.gitkeep` placeholder is tracked). A legacy `data/matches.json` is left in place as a backup after the one-time migration.
+- In the default Docker setup, your library lives in **`data/dynamodb/`** (DynamoDB Local) on the host; it is not in git (only a `.gitkeep` placeholder is tracked). A pre-DynamoDB `data/so-many-fn-bots.db` is left in place as a backup after the one-time migration. When configured to use real AWS DynamoDB, match data lives in your AWS account and region instead.
 - Deleting a match removes it from the library only. Your original `.replay` file is never modified or removed.
 - Temporary uploads live in `data/uploads/` and are deleted after each import attempt.
 
@@ -247,7 +265,11 @@ Setting `SMFB_WATCH_DIR` enables a built-in scheduled poller (no extra container
 | --- | --- | --- |
 | `PORT` | `8787` | Local port for the API / production server |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind address. Keep `127.0.0.1` from source; the container needs `0.0.0.0` and is published to host loopback instead |
-| `SMFB_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where `so-many-fn-bots.db`, a legacy `matches.json` (migrated once) and temporary uploads live |
+| `SMFB_DATA_DIR` | `<repo>/data` (`/app/data` in Docker) | Where temporary uploads live and where a legacy `so-many-fn-bots.db` is found for one-time migration |
+| `SMFB_DYNAMODB_ENDPOINT` | — (`http://dynamodb:8000` in Compose) | DynamoDB endpoint; set for DynamoDB Local, leave unset to use real AWS DynamoDB |
+| `SMFB_DYNAMODB_TABLE` | `so-many-fn-bots` | DynamoDB table name; auto-created on first start if missing |
+| `SMFB_DYNAMODB_REGION` | `AWS_REGION` or `us-east-1` | Region for the DynamoDB client |
+| `SMFB_USER_ID` | `local` | Default user partition while the API has no authentication; not a security boundary |
 | `SMFB_DOTNET` | auto-detected | Full path to the `dotnet` executable; overrides the lookup described above |
 | `SMFB_PARSER_DLL` | `parser/bin/Release/net10.0/ReplayDecoder.dll` | Override the decoder DLL path |
 | `SMFB_DECODE_TIMEOUT_MS` | `30000` | Stop a decoder process that runs longer than this and report a decode error; the rest of the import queue continues |
@@ -256,7 +278,7 @@ Setting `SMFB_WATCH_DIR` enables a built-in scheduled poller (no extra container
 | `SMFB_WATCH_SETTLE_MS` | `30000` | A replay must be unchanged for this long before the watcher imports it (avoids in-progress games) |
 | `DOTNET_ROOT` | — | Install root checked during `dotnet` lookup when set (`~/.dotnet` and system folders are checked even without it) |
 
-The Docker image already sets `NODE_ENV=production`, `PORT=8787`, `HOST=0.0.0.0`, `SMFB_DATA_DIR=/app/data` and `DOTNET_ROOT=/usr/share/dotnet`. If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
+The Docker image already sets `NODE_ENV=production`, `PORT=8787`, `HOST=0.0.0.0`, `SMFB_DATA_DIR=/app/data`, `SMFB_DYNAMODB_TABLE=so-many-fn-bots` and `DOTNET_ROOT=/usr/share/dotnet`. When `SMFB_DYNAMODB_ENDPOINT` is set, the server uses local dummy credentials unless `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` are provided; when it is unset, the normal AWS SDK credential chain (profile, environment, or IAM role) is used. If you run the Vite dev server on a different API port, update the proxy target in `web/vite.config.ts` (or keep the API on `8787`).
 
 ## API reference
 
@@ -296,7 +318,7 @@ parser/   C# .NET 10 console app — FortniteReplayReader 3.2.1
           reads a .replay, writes a trimmed JSON snapshot to stdout
    │
 server/   Express 5 + TypeScript (tsx in dev)
-          spawns the decoder, analyses snapshots, SQLite store, REST API
+          spawns the decoder, analyses snapshots, DynamoDB store, REST API
    │
 web/      React 19 + Vite 8 + React Router 7, hand-written CSS
           dashboard, match history, match report, import tray, drag & drop
@@ -304,27 +326,27 @@ web/      React 19 + Vite 8 + React Router 7, hand-written CSS
 
 - **`parser/Program.cs`** uses `FortniteReplayReader` in `ParseMode.Minimal` (event chunks + player/team/game state, no movement samples) for speed, and emits schema v2: `replay`, `stats`, `players`, `teams`, `eliminations`.
 - **`server/src/analyze.ts`** is pure analysis: playlist labelling, owner/placement resolution, bot vs NPC classification, the 100-player lobby cap, per-team counts, owner/elimination breakdowns for owner and teammates, player device counts (console/PC/mobile, including the owner and teammates), who eliminated the owner, frequent-opponent aggregation, ordering, and never-invent-data rules.
-- **`server/src/store.ts`** is a SQLite-backed store (`better-sqlite3`) at `data/so-many-fn-bots.db`: WAL journal, foreign keys with cascading deletes, indexed fingerprint lookup, normalised `match_players` for SQL opponent aggregation, schema versioning via `PRAGMA user_version`, and a one-time import of legacy `data/matches.json`.
+- **`server/src/store.ts`** is a DynamoDB single-table store using the AWS SDK v3 (`@aws-sdk/client-dynamodb` + `@aws-sdk/lib-dynamodb`): auto-creates `pk`/`sk` table, isolates each user under `USER#<userId>`, splits match summaries from detail items, computes favorite flags/seen counts and opponent reports from DynamoDB data, and imports a legacy SQLite library once via `server/src/legacy-sqlite.ts`.
 - **`server/src/importer.ts`** shares decode → analyse → add/replace/dedupe logic between HTTP uploads and the watcher (the HTTP route still deletes only its temp upload).
-- **`server/src/watcher.ts`** polls `SMFB_WATCH_DIR`, waits for file writes to settle, tracks state in SQLite, retries failures with backoff and never deletes or modifies replay files.
+- **`server/src/watcher.ts`** polls `SMFB_WATCH_DIR`, waits for file writes to settle, tracks state in DynamoDB, retries failures with backoff and never deletes or modifies replay files.
 - **`server/src/app.ts`** wires the API, multer upload handling, temp-file cleanup, error mapping and SPA static serving.
 - **`server/src/parser.ts`** resolves `dotnet` (explicit override, `DOTNET_ROOT`, `~/.dotnet`, system folders, `PATH`), spawns `dotnet <ReplayDecoder.dll> <replay>`, enforces a decode timeout, guards output size, and maps failures into readable messages without leaking host paths.
 - **`server/src/index.ts`** bootstraps the store, app and optional `ReplayWatcher`, logs the upload version/decoder runtime/watched folder, and warns at startup if no .NET 10 runtime is available.
 - **`web/src/lib/MatchesContext.tsx`** owns the match library, a sequential upload queue and the optional one-minute auto-refresh timer (persisted in `localStorage`); components under `web/src/components` and pages under `web/src/pages` render it.
-- **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs it with the host `./data` folder bind-mounted to `/app/data`, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
+- **`Dockerfile`** builds the decoder with the .NET 10 SDK, builds the server and web app with Node 22, then copies the output into a `node:22-bookworm-slim` runtime stage with the .NET 10 runtime added. **`compose.yaml`** runs the app alongside an `amazon/dynamodb-local` service, with `./data` bind-mounted to `/app/data`, DynamoDB data in `./data/dynamodb`, a loopback-only published port and a healthcheck. **`.dockerignore`** keeps local data, fixtures and build output out of the build context.
 
 ## Testing
 
 ```bash
-npm test             # 74 Vitest tests: playlist formatting, analysis rules, eliminations, elimination breakdowns, player devices, eliminator, opponents, favorites, upload versions + reparse, watcher, SQLite store + legacy migration, dotnet lookup, decode timeout, API
+npm test             # 72 Vitest tests: playlist formatting, analysis rules, eliminations, elimination breakdowns, player devices, eliminator, opponents, favorites, upload versions + reparse, watcher, DynamoDB store + multi-user partitions + legacy SQLite migration, dotnet lookup, decode timeout, API
 bash scripts/fetch-sample-replays.sh   # optional: download public replays into fixtures/
 ```
 
-The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), owner and teammate elimination breakdowns by real/bot/NPC, player device mapping and counting (owner + teammates + opponents), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), favorites (create/update/delete, by-player-ID flags on summaries/details, seen counts), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, re-upload reparsing on stale upload versions, upload version file parsing, watcher settling/version changes/error backoff/no source deletion, error handling, decoder timeout and JSON parsing, temp-file cleanup, SQLite persistence and reload, schema migrations, legacy `matches.json` migration (including malformed files and no resurrection after delete) and `dotnet` executable discovery.
+The test suite covers playlist label heuristics, release parsing, bot vs NPC classification (including NPCs outside the neutral team and mixed NPC/player teams), the 100-player cap, lobby/team counting, owner eliminations (knocks, self-eliminations, victim resolution and fallbacks), owner and teammate elimination breakdowns by real/bot/NPC, player device mapping and counting (owner + teammates + opponents), who eliminated the owner (last death after reboot, bot/NPC/real killers, self events and missing events), frequent opponents (ID-based aggregation, renaming, teammate and AI exclusion, per-match dedupe and legacy matches), favorites (create/update/delete, by-player-ID flags on summaries/details, seen counts), owner and placement fallbacks, deterministic ids, ordering, upload → analyse → dedupe → delete flows, re-upload reparsing on stale upload versions, upload version file parsing, watcher settling/version changes/error backoff/no source deletion, error handling, decoder timeout and JSON parsing, temp-file cleanup, DynamoDB persistence and reload, per-user DynamoDB partition isolation, one-time legacy SQLite migration (including no resurrection after delete) and `dotnet` executable discovery. Store tests use the in-process `dynalite` DynamoDB-compatible server (`server/test/dynamo-helper.ts`), so `npm test` needs no Docker, Java or AWS credentials.
 
 The UI was also verified end-to-end in a headless browser: onboarding, auto-refresh toggle (immediate refresh, 60-second tick, per-second countdown, persisted on/off, live match report reload), importing real replays through the file picker, duplicate detection, invalid-file errors, drag-and-drop overlay and drop path, search and filters (including searching by eliminator and favorites), roster tabs and search (with owner, teammates pinned and badged first), the clickable eliminations panel (real/bot/NPC badges, mismatch note, legacy-match fallback, close button), the dashboard frequent-opponents panel (ID-aggregated rows, legacy note, mobile layout), favorites (add via dashboard, seen counts, card badge, report hero banner, roster highlight, removal), eliminator lines on non-victory cards and reports (hidden on victories, legacy/no-killer fallbacks, PC/console/mobile device icons for real killers, robot icons for bots/NPCs), elimination splits + bots-only robot badge + teammate elimination chips on cards, device-mix chips (all real players) in each card's upper-right corner, the robot brand mark/favicon, FortniteTracker links (exact `Agent+Virtue` URL, new-tab attributes, bots/NPCs unlinked), victory/no-bot match reports, delete flow, 404 pages, and no horizontal overflow at 390 px.
 
-The container was built and checked with Docker Desktop (Docker Engine 29.10.2) with a host bind mount: `docker compose up -d --build` and plain `docker build`/`docker run`, healthcheck reaching `healthy`, all five sample replays imported inside the container, duplicate detection, invalid and broken upload responses, temp-upload cleanup, delete + restart persistence through `./data`, and a headless-browser run against the container (imports, 34/0 and 50/50 match cards, 50-row bots roster, zero external requests or console errors).
+The Docker setup defines the app plus a DynamoDB Local service in `compose.yaml`; `docker compose up -d --build` starts both, with the app container healthcheck and loopback-only port binding unchanged. After the DynamoDB conversion, the server and UI flows were verified end-to-end against a local DynamoDB-compatible endpoint (including importing real replays, favorites, opponents and deleting matches); run `docker compose up -d --build` locally to exercise the bundled DynamoDB Local container.
 
 **Verified against real replays** (with FortniteReplayReader 3.2.1):
 
@@ -346,7 +368,7 @@ All counts satisfy `tracked = realPlayers + bots = players.length ≤ 100`, with
 - **Bot counts require both the AI flag and a bot ID.** Scripted NPCs and other special AI that are flagged `IsBot` but have no `BotUniqueId` are reported as NPCs and excluded. Lobby counts are capped at 100 players; overflow entries are reported separately and never counted.
 - **No kill feed, map, storm or timeline yet.** `ParseMode.Minimal` was chosen to keep imports fast; richer event data would require a different parse mode and more storage.
 - **Map data is usually absent** in replays, so So Many Fn Bots only shows a map when one is actually reported.
-- **Single-user, local by design.** There is no authentication. Keep `HOST=127.0.0.1` when running from source, and in Docker keep the published port bound to `127.0.0.1` (the container's internal `0.0.0.0` is only reached through Docker's port mapping). Don't expose So Many Fn Bots on an untrusted network.
+- **Single-user API today, multi-user data model.** The HTTP API has no authentication yet and operates on the default `SMFB_USER_ID` (default `local`), but DynamoDB items are partitioned per user (`USER#<userId>`) and store methods accept a `userId`, so authentication and accounts can be added without reshaping the data. `SMFB_USER_ID` is a namespace, not a security boundary. Keep `HOST=127.0.0.1` when running from source, and in Docker keep the published port bound to `127.0.0.1` (the container's internal `0.0.0.0` is only reached through Docker's port mapping). Don't expose So Many Fn Bots on an untrusted network.
 - **Docker footprint.** The image is about 600 MB because it carries both the Node.js 22 base and the .NET 10 runtime. The first build needs internet access for base images, NuGet and npm packages; So Many Fn Bots itself makes no outbound requests while running.
 
 ## Credits

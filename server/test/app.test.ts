@@ -3,20 +3,33 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import Database from 'better-sqlite3';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { ReplayDecodeError, type ReplayDecoder } from '../src/parser.js';
 import { MatchStore } from '../src/store.js';
 import type { RawReplayPayload } from '../src/types.js';
+import { TestDynamo, updateMatchItem } from './dynamo-helper.js';
 import { makeElimination, makePlayer, makeRawPayload } from './helpers.js';
 
 interface TestServer {
   baseUrl: string;
   dataDir: string;
+  tableName: string;
+  endpoint: string;
+  userId: string;
   store: MatchStore;
   close: () => Promise<void>;
 }
+
+const dynamo = new TestDynamo();
+
+beforeAll(async () => {
+  await dynamo.start();
+});
+
+afterAll(async () => {
+  await dynamo.stop();
+});
 
 class FakeDecoder implements ReplayDecoder {
   calls = 0;
@@ -33,7 +46,8 @@ const TEST_UPLOAD_VERSION = 7;
 
 async function startServer(decoder: FakeDecoder, uploadVersion = TEST_UPLOAD_VERSION): Promise<TestServer> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'smfb-test-'));
-  const store = new MatchStore(path.join(dataDir, 'so-many-fn-bots.db'));
+  const options = dynamo.storeOptions();
+  const store = new MatchStore(options);
   await store.init();
   const app = createApp({ store, decoder, dataDir, uploadVersion });
   const server: Server = await new Promise((resolve) => {
@@ -43,6 +57,9 @@ async function startServer(decoder: FakeDecoder, uploadVersion = TEST_UPLOAD_VER
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     dataDir,
+    tableName: options.tableName,
+    endpoint: options.endpoint!,
+    userId: options.userId!,
     store,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -151,9 +168,12 @@ describe('So Many Fn Bots API', () => {
     const firstBody = (await first.json()) as { match: { id: string; uploadVersion: number } };
 
     // Simulate a record decoded by an older upload version (e.g. before a field was added).
-    const rawDb = new Database(path.join(server.dataDir, 'so-many-fn-bots.db'));
-    rawDb.prepare('UPDATE matches SET upload_version = ? WHERE id = ?').run(2, firstBody.match.id);
-    rawDb.close();
+    await updateMatchItem(
+      { tableName: server.tableName, endpoint: server.endpoint, userId: server.userId },
+      firstBody.match.id,
+      'SET uploadVersion = :version',
+      { ':version': 2 },
+    );
 
     decoder.payload = makeRawPayload({ stats: { ...makeRawPayload().stats!, eliminations: 9 } });
     const second = await fetch(`${server.baseUrl}/api/matches/import`, {
@@ -248,14 +268,18 @@ describe('So Many Fn Bots API', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
-  it('reloads persisted matches from disk', async () => {
+  it('reloads persisted matches from DynamoDB', async () => {
     const first = await fetch(`${server.baseUrl}/api/matches/import`, { method: 'POST', body: replayForm() });
     const created = (await first.json()) as { match: { id: string } };
 
-    const store = new MatchStore(path.join(server.dataDir, 'so-many-fn-bots.db'));
+    const store = new MatchStore({
+      tableName: server.tableName,
+      endpoint: server.endpoint,
+      userId: server.userId,
+    });
     await store.init();
-    expect(store.list().map((m) => m.id)).toEqual([created.match.id]);
-    expect(store.get(created.match.id)?.players).toHaveLength(5);
+    expect((await store.list()).map((m) => m.id)).toEqual([created.match.id]);
+    expect((await store.get(created.match.id))?.players).toHaveLength(5);
     store.close();
   });
 
