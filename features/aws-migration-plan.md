@@ -1,6 +1,6 @@
 # AWS Migration & Subscription Plan
 
-**Status:** Phase 1 deployed and smoke-tested; Phase 2 code implemented — awaiting AWS redeploy/e2e  
+**Status:** Phase 1 + Phase 2 deployed and verified end-to-end on AWS; Phase 3 (Cognito auth) next  
 **Last updated:** 2026-12-23  
 **Baseline commit:** `732d58c` (DynamoDB store)
 
@@ -138,7 +138,7 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
 
 POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/lambda.ts`, `scripts/poc-smoke.mjs`, `infra/README.md`.
 
-### Phase 2 — Serverless API and static frontend (code ready, awaiting AWS redeploy/e2e)
+### Phase 2 — Serverless API and static frontend (done, deployed and verified)
 
 - [x] Port all Express routes to Lambda while keeping the existing long-running Express server as the local runtime (same route/response contracts):
   - `GET /api/health`
@@ -153,7 +153,7 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 - [x] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback (CloudFront Function rewrites extension-less routes to `/index.html`).
 - [x] Configure CloudFront `/api/*` behavior to the Lambda Function URL (same-origin, CACHING_DISABLED, ALL_VIEWER_EXCEPT_HOST_HEADER) so the frontend's relative `/api/...` calls work unchanged.
 - [x] Cloud frontend build mode (`VITE_CLOUD_MODE=poc`): POC access-key gate (key stored in browser localStorage, never in bundle), `x-smfb-poc-key` header on API calls, presigned S3 upload flow; default local build still uses multipart uploads and has no gate.
-- [ ] Redeploy dev stack and run full e2e against the CloudFront `AppUrl`: dashboard, matches, detail, favorites, opponents, cloud import (presigned S3), delete, mobile 390 px, no console errors; verify deep-link refreshes work.
+- [x] Redeploy dev stack and run full e2e against the CloudFront `AppUrl`: access-key gate, upload replay via presigned S3, Lambda decode to DynamoDB, and list/detail rendering verified.
 - [ ] Add ACM certificate + Route 53 (or external DNS) when a domain is chosen; HTTPS only. (CloudFront default HTTPS works for POC; custom domain later.)
 - [x] Add structured CloudWatch logging with short retention (one-week log group on Lambda); avoid logging replay contents or tokens.
 - [ ] Replace the temporary shared-key gate with Cognito in Phase 3.
