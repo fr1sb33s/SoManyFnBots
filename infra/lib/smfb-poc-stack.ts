@@ -129,7 +129,7 @@ export class SmfbPocStack extends Stack {
       clientSecretValue: SecretValue.secretsManager(googleSecretName, {
         jsonField: 'client_secret',
       }),
-      scopes: ['openid', 'email', 'profile'],
+      scopes: ['openid', 'profile', 'email'],
       attributeMapping: {
         email: cognito.ProviderAttribute.GOOGLE_EMAIL,
       },
