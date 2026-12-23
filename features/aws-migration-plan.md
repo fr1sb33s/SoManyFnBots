@@ -167,6 +167,7 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 - [x] User-scope S3 staging prefixes (`uploads/<userSub>/...`) and validate upload keys on complete; all matches/favorites/opponents/deletes filter by `sub`; never trust client-supplied userId.
 - [x] Frontend Google OAuth authorization-code + PKCE flow (`startGoogleLogin`, `/auth/callback` token exchange, refresh, `Authorization: Bearer` API header, sign-out); AuthGate replaces POC key gate; runtime config from public `GET /api/config`. Cloud frontend uses runtime config so the same static bundle works locally and in AWS.
 - [x] Cognito client ID resolved from SSM parameter (`/smfb-poc/cognito-client-id`) because callback URLs depend on the CloudFront domain (avoids a CloudFormation dependency cycle); Lambda has a narrowly scoped `ssm:GetParameter` policy.
+- [x] One-time local DynamoDB → cloud seed helper (`npm run seed:cloud -- --profile personal --target-user <cognito-sub> [--apply]`) copies matches/details/favorites and rewrites `pk`/`userId` to the Cognito `sub` (idempotent, dry-run by default; documented in `infra/README.md`).
 - [ ] Deploy stack and verify Google login → callback → app, uploads, sign-out; verify two Google users are isolated.
 - [ ] Local dev auth strategy: local Express `/api/config` returns `authMode: local`, `uploadMode: multipart`; local mode remains auth-free with `SMFB_USER_ID=local` (Cognito-local/LocalStack optional later).
 

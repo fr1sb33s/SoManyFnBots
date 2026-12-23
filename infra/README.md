@@ -125,6 +125,34 @@ API requests require an `Authorization: Bearer <Cognito access token>` header (t
 
 Local development (Docker Compose app + DynamoDB Local) is unchanged: `/api/config` returns `authMode: local`, `uploadMode: multipart`, and there is no login gate.
 
+## Seed local DynamoDB library into your cloud account
+
+Once Google sign-in works, you can copy your existing local DynamoDB library into your cloud user partition (`USER#<cognito-sub>`). The script is idempotent: it upserts match summaries, match details and favorites, rewrites `pk`/`userId` to your Cognito `sub`, and leaves existing cloud items untouched. It skips `WATCH#` watcher state and `META#` migration markers.
+
+1. Make sure local DynamoDB is running and has your library (`docker compose up -d dynamodb` from the repo root).
+
+2. Find your Cognito `sub` (use your Google email to pick the right row):
+
+```bash
+POOL_ID=$(AWS_PROFILE=personal aws cloudformation describe-stacks \
+  --region us-east-2 --stack-name SmfbPocStack \
+  --query 'Stacks[0].Outputs[?OutputKey==`CognitoUserPoolId`]|[0].OutputValue' --output text)
+
+AWS_PROFILE=personal aws cognito-idp list-users \
+  --region us-east-2 --user-pool-id "$POOL_ID" \
+  --query 'Users[].{sub:Attributes[?Name==`sub`].Value|[0],email:Attributes[?Name==`email`].Value|[0]}' \
+  --output table
+```
+
+3. From the repo root, dry-run first (no writes), then apply:
+
+```bash
+npm run seed:cloud -- --profile personal --target-user "<cognito-sub>"
+npm run seed:cloud -- --profile personal --target-user "<cognito-sub>" --apply
+```
+
+Defaults: source `http://127.0.0.1:8000` / table `so-many-fn-bots` / user `local`; target table `so-many-fn-bots-poc` in `us-east-2`. Override with `--source-endpoint`, `--source-table`, `--source-user`, `--target-table`, or `--target-region` if needed. The script uses the AWS SDK default credential/profile chain and never stores credentials.
+
 ## Troubleshooting
 
 ### Google shows "The OAuth client was not found" / `Error 401: invalid_client`
