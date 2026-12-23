@@ -2,6 +2,7 @@ import { Link, Route, Routes } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { BrowserRouter } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { PocKeyGate } from './components/PocKeyGate';
 import { MatchesProvider } from './lib/MatchesContext';
 import { DashboardPage } from './pages/DashboardPage';
 import { MatchPage } from './pages/MatchPage';
@@ -27,16 +28,18 @@ function NotFoundPage() {
 export default function App() {
   return (
     <BrowserRouter>
-      <MatchesProvider>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="matches" element={<MatchesPage />} />
-            <Route path="matches/:id" element={<MatchPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
-      </MatchesProvider>
+      <PocKeyGate>
+        <MatchesProvider>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="matches" element={<MatchesPage />} />
+              <Route path="matches/:id" element={<MatchPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
+          </Routes>
+        </MatchesProvider>
+      </PocKeyGate>
     </BrowserRouter>
   );
 }

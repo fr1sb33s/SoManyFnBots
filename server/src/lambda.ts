@@ -253,6 +253,39 @@ export async function handler(event: LambdaHttpEvent): Promise<LambdaHttpResult>
       return jsonResponse(200, { matches });
     }
 
+    if (method === 'GET' && pathname === '/api/opponents') {
+      return jsonResponse(200, await (await getStore()).opponentReport());
+    }
+
+    if (method === 'GET' && pathname === '/api/favorites') {
+      return jsonResponse(200, { favorites: await (await getStore()).listFavorites() });
+    }
+
+    if (method === 'POST' && pathname === '/api/favorites') {
+      const body = parseJsonBody<{ playerId?: unknown; name?: unknown }>(event);
+      const playerId = typeof body.playerId === 'string' ? body.playerId.trim() : '';
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!playerId || !name || playerId.length > 200 || name.length > 120) {
+        throw new LambdaHttpError(
+          400,
+          'BAD_FAVORITE',
+          'Provide both a player ID (max 200 chars) and a username (max 120 chars).',
+        );
+      }
+      const result = await (await getStore()).addFavorite(playerId, name);
+      return jsonResponse(result.created ? 201 : 200, result);
+    }
+
+    const favoriteRoute = /^\/api\/favorites\/([^/]+)$/.exec(pathname);
+    if (favoriteRoute && method === 'DELETE') {
+      const playerId = decodeURIComponent(favoriteRoute[1]);
+      const removed = await (await getStore()).removeFavorite(playerId);
+      if (!removed) {
+        throw new LambdaHttpError(404, 'FAVORITE_NOT_FOUND', 'That player is not in your favorites.');
+      }
+      return jsonResponse(200, { ok: true });
+    }
+
     const matchRoute = /^\/api\/matches\/([^/]+)$/.exec(pathname);
     if (matchRoute) {
       const id = decodeURIComponent(matchRoute[1]);

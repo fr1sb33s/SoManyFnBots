@@ -87,6 +87,38 @@ describe('POC Lambda handler', () => {
     expect(missing.statusCode).toBe(404);
   });
 
+  it('serves opponents and favorites using DynamoDB', async () => {
+    const opponents = await handler(authorized('GET', '/api/opponents'));
+    expect(opponents.statusCode).toBe(200);
+    const report = JSON.parse(opponents.body) as {
+      opponents: Array<{ playerId: string; matches: number }>;
+      analyzedMatches: number;
+    };
+    expect(report.analyzedMatches).toBe(1);
+    expect(report.opponents.map((o) => o.playerId)).toEqual(['RIVAL']);
+
+    const created = await handler(authorized('POST', '/api/favorites', { playerId: 'RIVAL', name: 'Rival' }));
+    expect(created.statusCode).toBe(201);
+    const updated = await handler(authorized('POST', '/api/favorites', { playerId: 'RIVAL', name: 'Rival Renamed' }));
+    expect(updated.statusCode).toBe(200);
+    expect(JSON.parse(updated.body)).toMatchObject({ created: false, favorite: { name: 'Rival Renamed' } });
+
+    const favorites = await handler(authorized('GET', '/api/favorites'));
+    expect(JSON.parse(favorites.body)).toMatchObject({
+      favorites: [{ playerId: 'RIVAL', name: 'Rival Renamed', matches: 1 }],
+    });
+
+    const bad = await handler(authorized('POST', '/api/favorites', { playerId: ' ', name: '' }));
+    expect(bad.statusCode).toBe(400);
+    expect(JSON.parse(bad.body)).toMatchObject({ error: { code: 'BAD_FAVORITE' } });
+
+    const removed = await handler(authorized('DELETE', '/api/favorites/RIVAL'));
+    expect(removed.statusCode).toBe(200);
+    const missing = await handler(authorized('DELETE', '/api/favorites/RIVAL'));
+    expect(missing.statusCode).toBe(404);
+    expect(JSON.parse(missing.body)).toMatchObject({ error: { code: 'FAVORITE_NOT_FOUND' } });
+  });
+
   it('deletes a match and returns 404 afterwards', async () => {
     const deleted = await handler(authorized('DELETE', `/api/matches/${detail.id}`));
     expect(deleted.statusCode).toBe(200);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,11 +11,14 @@ import {
   type StackProps,
 } from 'aws-cdk-lib';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ecr_assets from 'aws-cdk-lib/aws-ecr-assets';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 
 function findRepoRoot(start: string): string {
@@ -52,6 +55,20 @@ export class SmfbPocStack extends Stack {
     const uploadVersion = Number(readFileSync(path.join(repoRoot, 'versions.txt'), 'utf8').trim());
     if (!Number.isSafeInteger(uploadVersion) || uploadVersion < 1) {
       throw new Error('versions.txt must contain a positive integer.');
+    }
+
+    const webDist = path.join(repoRoot, 'web', 'dist');
+    const webAssetsDir = path.join(webDist, 'assets');
+    const webBundle = existsSync(webAssetsDir)
+      ? readdirSync(webAssetsDir)
+          .filter((name) => name.endsWith('.js'))
+          .map((name) => readFileSync(path.join(webAssetsDir, name), 'utf8'))
+          .join('\n')
+      : '';
+    if (!existsSync(path.join(webDist, 'index.html')) || !webBundle.includes('/api/uploads')) {
+      throw new Error(
+        'web/dist is missing or is not a cloud build. Build the cloud frontend first: VITE_CLOUD_MODE=poc npm run build -w web (or npm run build:web from infra).',
+      );
     }
 
     const table = new dynamodb.Table(this, 'MatchesTable', {
@@ -131,6 +148,64 @@ export class SmfbPocStack extends Stack {
       },
     });
 
+    const webBucket = new s3.Bucket(this, 'WebBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      autoDeleteObjects: true,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    // SPA fallback without touching /api/* error responses: rewrite extension-less
+    // viewer paths to /index.html so React Router deep links work on refresh.
+    const spaRewrite = new cloudfront.Function(this, 'SpaRewriteFunction', {
+      runtime: cloudfront.FunctionRuntime.JS_2_0,
+      code: cloudfront.FunctionCode.fromInline(`
+function handler(event) {
+  var request = event.request;
+  var uri = request.uri;
+  if (uri === '/' || uri.indexOf('.') !== -1) return request;
+  request.uri = '/index.html';
+  return request;
+}
+`),
+    });
+
+    const distribution = new cloudfront.Distribution(this, 'WebDistribution', {
+      defaultRootObject: 'index.html',
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(webBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        functionAssociations: [
+          {
+            eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+            function: spaRewrite,
+          },
+        ],
+      },
+      additionalBehaviors: {
+        '/api/*': {
+          origin: new origins.FunctionUrlOrigin(functionUrl, {
+            readTimeout: Duration.seconds(120),
+          }),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          compress: false,
+        },
+      },
+    });
+
+    new s3deploy.BucketDeployment(this, 'WebDeployment', {
+      sources: [s3deploy.Source.asset(webDist)],
+      destinationBucket: webBucket,
+      distribution,
+      distributionPaths: ['/*'],
+      prune: true,
+    });
+
     const budgetNotifications: budgets.CfnBudget.NotificationWithSubscribersProperty[] = [];
     if (props.budgetEmail) {
       const subscribers = [{ subscriptionType: 'EMAIL', address: props.budgetEmail }];
@@ -168,10 +243,15 @@ export class SmfbPocStack extends Stack {
         : {}),
     });
 
+    new CfnOutput(this, 'AppUrl', {
+      value: `https://${distribution.distributionDomainName}`,
+      description: 'CloudFront URL for the POC web app (API is same-origin under /api/*).',
+    });
     new CfnOutput(this, 'FunctionUrl', {
       value: functionUrl.url,
       description: 'Base URL for the POC Lambda (routes under /api/*).',
     });
+    new CfnOutput(this, 'WebBucketName', { value: webBucket.bucketName });
     new CfnOutput(this, 'TableName', { value: table.tableName });
     new CfnOutput(this, 'StagingBucketName', { value: stagingBucket.bucketName });
     new CfnOutput(this, 'PocApiKeyHeader', { value: 'x-smfb-poc-key' });

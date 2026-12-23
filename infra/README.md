@@ -4,10 +4,14 @@ This CDK app deploys the Phase 1 vertical slice from `features/aws-migration-pla
 
 - DynamoDB table `so-many-fn-bots-poc` (`pk`/`sk`, on-demand)
 - Private S3 replay staging bucket with 1-day lifecycle cleanup and CORS for presigned uploads
+- Private S3 static website bucket deployed with the cloud-mode React build
+- CloudFront distribution: static site at `/` (OAC, SPA deep-link fallback) and same-origin `/api/*` forwarded to the Lambda Function URL
 - Lambda container image (`Dockerfile.lambda`): Node 22 + self-contained .NET 10 replay decoder
-- Lambda Function URL with temporary `x-smfb-poc-key` shared-secret protection
+- Lambda Function URL with temporary `x-smfb-poc-key` shared-secret protection (also used through CloudFront `/api/*`)
 - Monthly AWS Budget with optional email alerts (default $10)
 - One-week CloudWatch log retention
+
+The cloud frontend is built with `VITE_CLOUD_MODE=poc`: it shows a temporary access-key gate (the key is stored in the browser, never baked into the static bundle), sends `x-smfb-poc-key` with API calls, and imports replays through presigned S3 uploads. The default local build is unchanged and uses multipart uploads.
 
 **POC only:** the table, bucket and logs use `RemovalPolicy.DESTROY`; the shared-secret header is not real auth (Cognito comes later). Local/self-hosted mode is unchanged and does not require any of this.
 
@@ -34,6 +38,16 @@ export CDK_DEFAULT_REGION=us-east-2
 npx cdk bootstrap aws://<AWS_ACCOUNT_ID>/us-east-2 --profile personal
 ```
 
+Before deploying the stack, build the **cloud-mode** frontend (required because `WebDeployment` packages `web/dist`):
+
+```bash
+# from infra/
+npm run build:web
+# equivalently, from repo root: VITE_CLOUD_MODE=poc npm run build -w web
+```
+
+If `web/dist` is missing or was built in local mode, CDK synth fails with a clear message telling you to run this.
+
 Choose a POC API key and keep it in your shell (stored in a password manager, not committed). Then deploy:
 
 ```bash
@@ -50,9 +64,13 @@ npx cdk deploy --profile personal \
 
 Note the stack outputs:
 
-- `FunctionUrl` — base URL for the POC Lambda
+- `AppUrl` — **CloudFront URL for the POC web app** (open this in a browser)
+- `FunctionUrl` — direct base URL for the POC Lambda
 - `TableName` — `so-many-fn-bots-poc`
 - `StagingBucketName` — private staging bucket
+- `WebBucketName` — private static site bucket
+
+Open `AppUrl` and enter your `SMFB_POC_API_KEY` at the access-key gate. The browser can then load matches, favorites and opponents from same-origin `/api/*` and import replays through S3 presigned uploads. Use “Change access key” in the sidebar if you redeploy with a different key.
 
 ## Smoke test
 
@@ -93,11 +111,12 @@ AWS_PROFILE=personal aws dynamodb query \
 ## POC API routes
 
 - `GET /api/health` — unauthenticated health check
+- `GET /api/opponents`, `GET/POST /api/favorites`, `DELETE /api/favorites/:playerId`
 - `POST /api/uploads` — body `{ "fileName": "match.replay" }`; returns presigned `uploadUrl`, `method`, `key`, `headers`
 - `POST /api/uploads/complete` — body `{ "key": "...", "fileName": "match.replay" }`; decodes and returns the same `{ match, duplicate, reparsed? }` shape as the local import route
 - `GET /api/matches`, `GET /api/matches/:id`, `DELETE /api/matches/:id`
 
-All routes except `/api/health` require `x-smfb-poc-key`.
+All routes except `/api/health` require `x-smfb-poc-key`. In cloud mode the browser sends this header to same-origin `/api/*` on CloudFront; CloudFront forwards it to the Lambda Function URL.
 
 ## Teardown
 
@@ -109,4 +128,4 @@ npx cdk destroy --profile personal \
   -c pocApiKey="$SMFB_POC_API_KEY"
 ```
 
-This deletes the POC table, staging bucket and logs (POC stack uses destroy removal policies). It does not touch local data or SQLite legacy files.
+This deletes the POC table, staging and web buckets, distribution, logs, budget and Lambda (POC stack uses destroy removal policies). It does not touch local data or SQLite legacy files. `cdk destroy` still synthesizes the app, so keep the cloud `web/dist` build in place (or rerun `npm run build:web`) and pass the same context flags.

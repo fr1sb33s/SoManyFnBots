@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { clearPocKey, isCloudPocMode } from '../lib/api';
 import { useMatches, type ImportStatus } from '../lib/MatchesContext';
 
 function LogoMark() {
@@ -153,15 +154,31 @@ export function Layout() {
         <div className="engine-card">
           <div className="engine-status">
             <span className={`status-dot${loadError ? ' is-offline' : ''}`} aria-hidden="true" />
-            {loadError ? 'API offline' : 'Local engine'}
+            {loadError ? 'API offline' : isCloudPocMode ? 'Cloud POC' : 'Local engine'}
           </div>
           <p>
             {loadError
-              ? 'Could not reach the local So Many Fn Bots server. Start it with npm run dev.'
-              : 'Replays are decoded on this machine and never leave it.'}
+              ? isCloudPocMode
+                ? 'Could not reach the cloud API. Check the access key or try again shortly.'
+                : 'Could not reach the local So Many Fn Bots server. Start it with npm run dev.'
+              : isCloudPocMode
+                ? 'Decoded on AWS. This preview is protected by the shared POC access key.'
+                : 'Replays are decoded on this machine and never leave it.'}
           </p>
+          {isCloudPocMode && (
+            <button
+              type="button"
+              className="poc-key-reset"
+              onClick={() => {
+                clearPocKey();
+                window.location.reload();
+              }}
+            >
+              Change access key
+            </button>
+          )}
         </div>
-        <div className="sidebar-foot">v0.1.0 · local-first</div>
+        <div className="sidebar-foot">v0.1.0 · {isCloudPocMode ? 'aws poc' : 'local-first'}</div>
       </aside>
 
       <div className="main">

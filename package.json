@@ -16,6 +16,7 @@
     "dev:web": "npm run dev -w web",
     "build": "npm run build:parser && npm run build -w server && npm run build -w web",
     "build:parser": "dotnet build parser/ReplayDecoder.csproj -c Release --nologo",
+    "build:web:cloud": "VITE_CLOUD_MODE=poc npm run build -w web",
     "start": "npm run start -w server",
     "test": "npm run test -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web"

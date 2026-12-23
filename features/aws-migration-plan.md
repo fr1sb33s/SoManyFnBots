@@ -1,6 +1,6 @@
 # AWS Migration & Subscription Plan
 
-**Status:** Phase 1 POC code implemented — awaiting first AWS deploy and smoke test  
+**Status:** Phase 1 deployed and smoke-tested; Phase 2 code implemented — awaiting AWS redeploy/e2e  
 **Last updated:** 2026-12-23  
 **Baseline commit:** `732d58c` (DynamoDB store)
 
@@ -138,23 +138,25 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
 
 POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/lambda.ts`, `scripts/poc-smoke.mjs`, `infra/README.md`.
 
-### Phase 2 — Serverless API and static frontend
+### Phase 2 — Serverless API and static frontend (code ready, awaiting AWS redeploy/e2e)
 
-- [ ] Port all Express routes to Lambda while keeping the existing long-running Express server as the local runtime (single shared app/handler; keep route/response contracts unchanged):
+- [x] Port all Express routes to Lambda while keeping the existing long-running Express server as the local runtime (same route/response contracts):
   - `GET /api/health`
   - `GET /api/matches`, `GET /api/matches/:id`, `DELETE /api/matches/:id`
   - `GET /api/opponents`
   - `GET/POST/DELETE /api/favorites`
   - Import/upload endpoints per Phase 1.
-- [ ] Keep local-only runtime assumptions out of the cloud handler without deleting them from local mode:
+- [x] Keep local-only runtime assumptions out of the cloud handler without deleting them from local mode:
   - Cloud handler: no disk uploads, no local watcher, no SQLite auto-migration; `versions.txt` bundled in image or supplied via env.
   - Local server: retains disk uploads, local watcher, SQLite auto-migration and local `versions.txt` path.
-  - Ensure `versions.txt` is copied into the image and available to the Lambda handler.
-- [ ] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback.
-- [ ] Configure CloudFront `/api/*` behavior to API Gateway/Function URL; keep same-origin paths.
-- [ ] Add ACM certificate + Route 53 (or external DNS) when a domain is chosen; HTTPS only.
-- [ ] Add structured CloudWatch logging with short retention; avoid logging replay contents or tokens.
-- [ ] Run full e2e against the deployed dev stack; verify mobile layout and no external requests beyond intended API.
+  - `versions.txt` copied into the image and supplied as `SMFB_UPLOAD_VERSION`.
+- [x] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback (CloudFront Function rewrites extension-less routes to `/index.html`).
+- [x] Configure CloudFront `/api/*` behavior to the Lambda Function URL (same-origin, CACHING_DISABLED, ALL_VIEWER_EXCEPT_HOST_HEADER) so the frontend's relative `/api/...` calls work unchanged.
+- [x] Cloud frontend build mode (`VITE_CLOUD_MODE=poc`): POC access-key gate (key stored in browser localStorage, never in bundle), `x-smfb-poc-key` header on API calls, presigned S3 upload flow; default local build still uses multipart uploads and has no gate.
+- [ ] Redeploy dev stack and run full e2e against the CloudFront `AppUrl`: dashboard, matches, detail, favorites, opponents, cloud import (presigned S3), delete, mobile 390 px, no console errors; verify deep-link refreshes work.
+- [ ] Add ACM certificate + Route 53 (or external DNS) when a domain is chosen; HTTPS only. (CloudFront default HTTPS works for POC; custom domain later.)
+- [x] Add structured CloudWatch logging with short retention (one-week log group on Lambda); avoid logging replay contents or tokens.
+- [ ] Replace the temporary shared-key gate with Cognito in Phase 3.
 
 ### Phase 3 — Cognito authentication and real multi-user
 
