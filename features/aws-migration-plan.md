@@ -16,6 +16,32 @@ Target customer flow:
 4. The React app (static on S3 + CloudFront) shows the existing dashboard, match cards, rosters, eliminations, devices, favorites and opponents.
 5. A monthly subscription gates access/quotas.
 
+## 1a. First-Class Local Mode (Non-Negotiable)
+
+So Many Fn Bots must remain **fully usable locally with no AWS account, no AWS credentials and no internet dependency**. AWS is an additional deployment target, not a replacement for local/self-hosted mode. Every phase must preserve both deployment modes:
+
+| Concern | Local / self-hosted mode | AWS cloud mode |
+|---|---|---|
+| Startup | `docker compose up -d --build` (or `npm start` against a local DynamoDB endpoint) | CDK-deployed stack |
+| Compute | Long-running Express server in Node | Lambda container image |
+| Database | DynamoDB Local container (`./data/dynamodb`), or any local DynamoDB-compatible endpoint | Real AWS DynamoDB table (same `MatchStore` code) |
+| Frontend | Served by the Express server | Static build on S3 + CloudFront |
+| Replay upload | Multipart form upload → `data/uploads/` temp file | Presigned S3 upload |
+| Decoder | Local child process (`dotnet ReplayDecoder.dll`) | Same decoder inside the Lambda container |
+| Watcher | Local filesystem folder poller | S3 events (optional/later) |
+| Auth | No login; default `SMFB_USER_ID=local` namespace | Cognito JWT → `sub` as `userId` |
+| Legacy data | One-time `data/so-many-fn-bots.db` SQLite import on first start | Not used in cloud runtime |
+| Billing | None | Optional subscription/billing layer |
+
+Guiding rules:
+
+- Keep AWS-specific code behind interfaces/adapters (storage, uploads, watcher, auth, runtime entrypoint) so local mode does not require AWS SDK credentials or cloud resources.
+- Local mode may use Docker Compose for DynamoDB Local; it must never require an AWS account, paid service, domain name or internet access at runtime.
+- Do not remove the existing local multipart upload route or filesystem watcher just because the cloud path uses S3/Lambda; both modes can coexist.
+- `SMFB_USER_ID` (no auth) is allowed **only** in local/dev mode; cloud mode must require Cognito authentication.
+- Any feature that is cloud-only (for example S3-event auto-import) must degrade cleanly offline (local mode keeps manual uploads/watcher; no broken buttons or hidden assumptions).
+- Add local-mode regression coverage for every phase; the existing local e2e suite is a release gate.
+
 ## 2. Current State
 
 Completed:
@@ -66,6 +92,7 @@ Cognito User Pool (Essentials, Google social + email/password)
 
 Key decisions:
 
+- **Two supported modes, one codebase:** local/self-hosted mode stays first-class (see §1a); AWS mode is an additive deployment target using the same `analyze.ts`, `MatchStore`, decoder and frontend.
 - **Same-domain frontend/API:** CloudFront routes `/api/*` to the API and everything else to S3. This keeps the frontend's existing relative `/api/...` calls and avoids CORS.
 - **Cognito `sub` = `userId`:** never use email or display name as the partition key; users can change emails/names and identities can be linked later.
 - **No SQLite in the cloud path:** DynamoDB is the only database. Legacy SQLite import is a local/upgrade convenience only.
@@ -101,11 +128,11 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
   - Install the Lambda Runtime Interface Client / adapter; choose Function URL or API Gateway HTTP API.
   - Configure memory starting at 1–2 GB, timeout 60–120 s (Lambda max 15 min), `/tmp` staging; validate with large replays.
   - IAM: only table read/write and staging bucket get/delete for the function.
-- [ ] Replace/parallel direct upload path:
+- [ ] Add a separate direct upload path for cloud mode:
   - Add API to return a short-lived presigned S3 upload target (and an upload key/user prefix).
   - Browser uploads `.replay` directly to S3 (bypasses Lambda/API Gateway 6–10 MB payload limit).
   - After upload, trigger processing (API invoke first; S3 event later) and return the existing `ImportResult`-shaped response or a job status.
-  - Keep the existing multipart local route working for local development/self-hosting unless intentionally retired.
+  - **Keep the existing multipart local route and local `uploads/` temp-file cleanup fully working** for local/self-hosted mode. The frontend should choose upload behavior from deployment config (e.g. `VITE_UPLOAD_MODE` or server capability response), not hard-code cloud-only behavior.
 - [ ] Set AWS Budgets + CloudWatch alarm (e.g. $5 or $10) before the first deploy.
 - [ ] Test with real replays: new import, duplicate detection, stale `versions.txt` reparse, decode failure, delete.
 - [ ] Decide on S3-event watcher replacement:
@@ -114,14 +141,15 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
 
 ### Phase 2 — Serverless API and static frontend
 
-- [ ] Port all Express routes to Lambda (single container handler; keep route/response contracts unchanged):
+- [ ] Port all Express routes to Lambda while keeping the existing long-running Express server as the local runtime (single shared app/handler; keep route/response contracts unchanged):
   - `GET /api/health`
   - `GET /api/matches`, `GET /api/matches/:id`, `DELETE /api/matches/:id`
   - `GET /api/opponents`
   - `GET/POST/DELETE /api/favorites`
   - Import/upload endpoints per Phase 1.
-- [ ] Remove local-only runtime assumptions from cloud handler:
-  - No disk uploads, no local watcher, no SQLite auto-migration, no local `versions.txt` file read if bundled in image or env.
+- [ ] Keep local-only runtime assumptions out of the cloud handler without deleting them from local mode:
+  - Cloud handler: no disk uploads, no local watcher, no SQLite auto-migration; `versions.txt` bundled in image or supplied via env.
+  - Local server: retains disk uploads, local watcher, SQLite auto-migration and local `versions.txt` path.
   - Ensure `versions.txt` is copied into the image and available to the Lambda handler.
 - [ ] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback.
 - [ ] Configure CloudFront `/api/*` behavior to API Gateway/Function URL; keep same-origin paths.
@@ -139,7 +167,7 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
   - API Gateway/Function URL Cognito authorizer, or Lambda middleware verifying JWT signature, issuer, audience, expiry.
   - Extract `sub` and pass it as `userId` to every `MatchStore` method.
   - User-scope S3 staging prefixes and delete/upload APIs; never trust a client-supplied user ID.
-- [ ] Remove `SMFB_USER_ID` as the production namespace (keep local-dev fallback only behind explicit dev config).
+- [ ] Remove `SMFB_USER_ID` as the cloud/production namespace; keep it **only** for local/self-hosted mode (and explicit local dev) behind clear config so local mode needs no Cognito account.
 - [ ] Decide account-linking policy:
   - Simplest launch: separate identities if same email uses Google vs password; or implement Pre Sign-up trigger + `AdminLinkProviderForUser` to link.
   - Decide whether linking requires email verification; never auto-link unverified emails.
@@ -152,7 +180,7 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
 - [ ] Add billing/entitlement service (webhook → DynamoDB user/subscription record); enforce quotas/limits in API/Lambda.
 - [ ] Add API rate limiting / WAF if publicly exposed; abuse protection for uploads and replay decoding.
 - [ ] DynamoDB point-in-time recovery/backups; S3 versioning/lifecycle review; restore runbook.
-- [ ] CI/CD (GitHub Actions or similar): typecheck, tests, build container, deploy dev/prod via CDK; never commit secrets.
+- [ ] CI/CD (GitHub Actions or similar): typecheck, tests, build container, deploy dev/prod via CDK; never commit secrets. Include the local-mode e2e suite as a required check so the AWS path never regresses self-hosted use.
 - [ ] Observability: CloudWatch alarms (Lambda errors/throttles, API 5xx, DynamoDB throttles, budget alarms).
 - [ ] Privacy/terms: replay deletion policy, user data export/delete, log retention, data residency decisions.
 - [ ] Consider account/plan admin view across users (separate admin partition/table; current user-partition design is intentionally per-user).
@@ -188,6 +216,7 @@ Cost guardrails: AWS Budgets alert, CloudWatch billing alarm, no NAT Gateway, no
 - **Watcher in cloud:** filesystem watcher is local-only. Cloud auto-import would be S3 upload prefix + event notification; manual browser upload is the simpler first step.
 - **No replay retention:** current design deletes temporary uploads; S3 staging must likewise delete successfully decoded and failed uploads after a short period.
 - **Auth pricing details:** Cognito free tier is per AWS account/organization and does not expire after 12 months; Essentials is default for new pools, can switch tiers later. Use `sub` as user key.
+- **Local mode is permanent:** local/self-hosted operation (Docker Compose app + DynamoDB Local, or source + local DynamoDB endpoint) is a supported first-class mode, not a migration stopgap. AWS-specific dependencies stay behind adapters/config; local mode never requires AWS credentials, an AWS account, or a public domain.
 - **Vendor lock-in note:** DynamoDB/Lambda/S3/Cognito selected intentionally for AWS path; keep pure analysis in `server/src/analyze.ts` and store boundaries clean so local/self-hosted mode can continue.
 
 ## 7. Open Questions / Decisions for Future Sessions
@@ -201,8 +230,14 @@ Cost guardrails: AWS Budgets alert, CloudWatch billing alarm, no NAT Gateway, no
 - [ ] Decide account-linking behavior between Google and email/password identities.
 - [ ] Choose billing provider/subscription plans and free-tier limits.
 - [ ] Decide whether `better-sqlite3` legacy migration ships in the cloud image or remains local-only.
+- [ ] Decide how the frontend selects cloud vs local upload mode (server capability endpoint vs build-time env), while keeping identical UI behavior for users.
 
 ## 8. Verification Checklist per Phase
+
+**Local mode regression (run every phase)**
+- [ ] `docker compose up -d --build` with no AWS credentials works: import via multipart upload, list/detail, favorites, opponents, delete, watcher scan and legacy SQLite migration.
+- [ ] Local UI e2e suite passes against the local Express + DynamoDB Local stack.
+- [ ] Local mode makes no AWS network calls; no Cognito/CloudFront/S3 requirement leaks into local startup.
 
 **Phase 1 Lambda smoke test**
 - [ ] Import a small/old replay and a large current replay; verify tracked real/bot/NPC counts and all match fields.
@@ -217,10 +252,11 @@ Cost guardrails: AWS Budgets alert, CloudWatch billing alarm, no NAT Gateway, no
 - [ ] Direct `/api/*` calls without proper auth fail once Cognito is enabled.
 
 **Phase 3 auth**
-- [ ] Google sign-in and email/password sign-up/sign-in work end-to-end.
+- [ ] Google sign-in and email/password sign-up/sign-in work end-to-end in cloud mode.
 - [ ] Two users see only their own matches/favorites/opponents and cannot access each other by ID.
 - [ ] Token expiry/refresh works; API rejects invalid/expired/foreign-audience tokens.
 - [ ] Upload/delete endpoints are user-scoped; no userId accepted from untrusted input.
+- [ ] Local mode still starts and works without Cognito; it uses the explicit local user namespace only in non-cloud mode.
 
 ## 9. Relevant Repo Files & Commands
 
