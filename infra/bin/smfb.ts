@@ -8,6 +8,11 @@ const region = app.node.tryGetContext('region') ?? process.env.CDK_DEFAULT_REGIO
 const googleSecretNameRaw = app.node.tryGetContext('googleSecretName');
 const googleSecretName =
   typeof googleSecretNameRaw === 'string' && googleSecretNameRaw.trim() ? googleSecretNameRaw.trim() : undefined;
+const googleSecretVersionRaw = app.node.tryGetContext('googleSecretVersion');
+const googleSecretVersion =
+  typeof googleSecretVersionRaw === 'string' && googleSecretVersionRaw.trim()
+    ? googleSecretVersionRaw.trim()
+    : undefined;
 const cognitoDomainPrefixRaw = app.node.tryGetContext('cognitoDomainPrefix');
 const cognitoDomainPrefix =
   typeof cognitoDomainPrefixRaw === 'string' && cognitoDomainPrefixRaw.trim()
@@ -24,6 +29,7 @@ if (!Number.isFinite(budgetAmountUsd) || budgetAmountUsd <= 0) {
 new SmfbPocStack(app, 'SmfbPocStack', {
   env: account ? { account: String(account), region: String(region) } : { region: String(region) },
   googleSecretName,
+  googleSecretVersion,
   cognitoDomainPrefix,
   budgetEmail,
   budgetAmountUsd,

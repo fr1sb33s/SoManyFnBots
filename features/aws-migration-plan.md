@@ -161,7 +161,7 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 ### Phase 3 — Cognito authentication and real multi-user (Google-only, code ready)
 
 - [x] Create Cognito User Pool (Essentials default; free up to 10,000 MAU/month), hosted UI domain (`smfb-poc-<account>`), and public SPA app client (authorization code + PKCE, no client secret, refresh token only in explicit auth flows).
-- [x] Configure **Google** as the only identity provider (subject to user request); app client `SupportedIdentityProviders: [Google]`; Google client_id/client_secret referenced from AWS Secrets Manager via dynamic reference (no secrets in CDK/template). Email/password and extra providers deferred.
+- [x] Configure **Google** as the only identity provider (subject to user request); app client `SupportedIdentityProviders: [Google]`; Google client_id/client_secret referenced from AWS Secrets Manager secret `google-oauth-client` via dynamic reference (no secrets in CDK/template); optional `-c googleSecretVersion=<version-id>` forces refresh after rotation. Email/password and extra providers deferred.
 - [ ] Add email/SES branding and MFA policy later if native accounts are ever added (Google-only POC has no Cognito emails or SMS).
 - [x] Add JWT validation in the Lambda (`aws-jwt-verify` CognitoJwtVerifier, access token, user pool + app client audience) and pass `sub` as `userId` to every `MatchStore` call, including `importReplayFile`.
 - [x] User-scope S3 staging prefixes (`uploads/<userSub>/...`) and validate upload keys on complete; all matches/favorites/opponents/deletes filter by `sub`; never trust client-supplied userId.

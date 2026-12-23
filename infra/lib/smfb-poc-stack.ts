@@ -39,6 +39,12 @@ const repoRoot = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 export interface SmfbPocStackProps extends StackProps {
   /** Secrets Manager secret containing Google OAuth client_id/client_secret. */
   googleSecretName?: string;
+  /**
+   * Optional Secrets Manager version ID for the Google OAuth secret. Pinning
+   * it changes the CloudFormation template when the secret is rotated, which
+   * forces Cognito's identity provider to re-resolve the new client values.
+   */
+  googleSecretVersion?: string;
   /** Cognito hosted UI domain prefix (must be globally unique in the region). */
   cognitoDomainPrefix?: string;
   /** Optional AWS Budget email recipient. */
@@ -101,7 +107,8 @@ export class SmfbPocStack extends Stack {
     });
 
     const cognitoDomainPrefix = props.cognitoDomainPrefix?.trim() || `smfb-poc-${this.account}`;
-    const googleSecretName = props.googleSecretName?.trim() || 'smfb-poc/google-oauth';
+    const googleSecretName = props.googleSecretName?.trim() || 'google-oauth-client';
+    const googleSecretVersion = props.googleSecretVersion?.trim() || undefined;
     const cognitoClientIdParameterName = '/smfb-poc/cognito-client-id';
 
     const userPool = new cognito.UserPool(this, 'UserPool', {
@@ -121,14 +128,14 @@ export class SmfbPocStack extends Stack {
 
     // Reference the secret by NAME (not partial ARN). Secrets Manager dynamic
     // references using a partial ARN can fail with ResourceNotFoundException.
+    const secretOptions = (jsonField: string) => ({
+      jsonField,
+      ...(googleSecretVersion ? { versionId: googleSecretVersion } : {}),
+    });
     const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
       userPool,
-      clientId: SecretValue.secretsManager(googleSecretName, {
-        jsonField: 'client_id',
-      }).unsafeUnwrap(),
-      clientSecretValue: SecretValue.secretsManager(googleSecretName, {
-        jsonField: 'client_secret',
-      }),
+      clientId: SecretValue.secretsManager(googleSecretName, secretOptions('client_id')).unsafeUnwrap(),
+      clientSecretValue: SecretValue.secretsManager(googleSecretName, secretOptions('client_secret')),
       scopes: ['openid', 'profile', 'email'],
       attributeMapping: {
         email: cognito.ProviderAttribute.GOOGLE_EMAIL,

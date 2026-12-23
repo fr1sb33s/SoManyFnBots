@@ -28,7 +28,7 @@ All AWS commands below are meant to be run by you. If you change anything under 
 
 ## Secret (one-time setup)
 
-The Cognito Google identity provider reads two top-level keys from AWS Secrets Manager secret **`smfb-poc/google-oauth`** in `us-east-2`:
+The Cognito Google identity provider reads two top-level keys from AWS Secrets Manager secret **`google-oauth-client`** in `us-east-2`:
 
 ```json
 {"client_id":"<google-client-id>","client_secret":"<google-client-secret>"}
@@ -47,13 +47,25 @@ JSON
 unset GOOGLE_CLIENT_SECRET
 AWS_PROFILE=personal aws secretsmanager create-secret \
   --region us-east-2 \
-  --name smfb-poc/google-oauth \
+  --name google-oauth-client \
   --description "Google OAuth client for So Many Fn Bots POC" \
   --secret-string file:///tmp/smfb-google-oauth.json
 rm -f /tmp/smfb-google-oauth.json
 ```
 
-If the secret already exists, use `put-secret-value --secret-id smfb-poc/google-oauth --secret-string file:///tmp/smfb-google-oauth.json` instead. The CDK stack references the secret by name (`{{resolve:secretsmanager:...}}`) and never embeds secret values.
+If the secret already exists, update it with `put-secret-value --secret-id google-oauth-client --secret-string file:///tmp/smfb-google-oauth.json` instead. The CDK stack references the secret by name (`{{resolve:secretsmanager:...}}`) and never embeds secret values.
+
+**Updating the secret later:** CloudFormation only re-resolves a dynamic reference when the resource's template properties change. After updating the Google client values, get the new secret version ID and pass it as `-c googleSecretVersion=<version-id>` on the next deploy to force Cognito's identity provider to update:
+
+```bash
+export GOOGLE_SECRET_VERSION=$(AWS_PROFILE=personal aws secretsmanager describe-secret \
+  --region us-east-2 \
+  --secret-id google-oauth-client \
+  --query 'VersionIdsToStages' --output json \
+  | python3 -c 'import json,sys; print(next(k for k,v in json.load(sys.stdin).items() if "AWSCURRENT" in v))')
+```
+
+Then include `-c googleSecretVersion="$GOOGLE_SECRET_VERSION"` in `cdk deploy`. Verify the resulting `ProviderDetails.client_id` in Cognito matches the Google OAuth client ID (see Troubleshooting below).
 
 ## Build and deploy
 
@@ -86,7 +98,8 @@ npx cdk deploy --profile personal \
 ```
 
 Optional contexts:
-- `-c googleSecretName=smfb-poc/google-oauth` (default)
+- `-c googleSecretName=google-oauth-client` (default)
+- `-c googleSecretVersion=<version-id>` (optional; needed to force a refresh after updating the secret)
 - `-c cognitoDomainPrefix=smfb-poc-<AWS_ACCOUNT_ID>` (default; must be globally unique in the region; update the Google redirect URI if changed)
 
 `-c budgetEmail`/`-c budgetAmountUsd` are optional; without `budgetEmail` the budget has no email subscribers. First deploy builds `Dockerfile.lambda` locally with Docker, pushes to ECR, and creates CloudFront/Cognito resources (several minutes).
@@ -112,6 +125,47 @@ API requests require an `Authorization: Bearer <Cognito access token>` header (t
 
 Local development (Docker Compose app + DynamoDB Local) is unchanged: `/api/config` returns `authMode: local`, `uploadMode: multipart`, and there is no login gate.
 
+## Troubleshooting
+
+### Google shows "The OAuth client was not found" / `Error 401: invalid_client`
+
+Cognito sends its stored Google `client_id` to Google; Google does not recognize it. Check (without printing the client secret):
+
+```bash
+AWS_PROFILE=personal python3 - <<'PY'
+import json, os, subprocess
+
+env = {**os.environ, "AWS_PROFILE": "personal"}
+def aws(*args):
+    return json.loads(subprocess.check_output(["aws", *args, "--region", "us-east-2", "--output", "json"], env=env))
+
+stack = aws("cloudformation", "describe-stacks", "--stack-name", "SmfbPocStack")["Stacks"][0]
+outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+pool_id = outputs["CognitoUserPoolId"]
+secret_name = outputs.get("GoogleOAuthSecretName", "google-oauth-client")
+idp = aws("cognito-idp", "describe-identity-provider", "--user-pool-id", pool_id, "--provider-name", "Google")["IdentityProvider"]["ProviderDetails"]
+data = json.loads(aws("secretsmanager", "get-secret-value", "--secret-id", secret_name)["SecretString"])
+cid = data.get("client_id") if isinstance(data.get("client_id"), str) else ""
+cog = idp.get("client_id", "")
+print("stack status:", stack["StackStatus"])
+print("secret name:", secret_name, "keys:", sorted(data.keys()))
+print("secret client_id ends .apps.googleusercontent.com:", cid.endswith(".apps.googleusercontent.com"))
+print("secret client_id has whitespace/quotes:", any(c.isspace() or c in '"\'' for c in cid))
+print("cognito client_id == secret client_id:", cog == cid)
+print("cognito client_id ends .apps.googleusercontent.com:", cog.endswith(".apps.googleusercontent.com"))
+print("cognito authorize_scopes:", idp.get("authorize_scopes"))
+for e in aws("cloudformation", "describe-stack-events", "--stack-name", "SmfbPocStack")["StackEvents"]:
+    if "GoogleProvider" in e.get("LogicalResourceId", "") and e.get("ResourceStatus") in (
+        "CREATE_COMPLETE", "UPDATE_COMPLETE", "CREATE_FAILED", "UPDATE_FAILED"
+    ):
+        print("latest GoogleProvider event:", e["Timestamp"], e["ResourceStatus"])
+        break
+PY
+```
+
+- If `cognito client_id == secret client_id` is `False` (or the stack events show no recent `GoogleProvider` update), the stack still has a stale client ID. Update the secret if needed, then redeploy with `npm run build` and `-c googleSecretVersion=<AWSCURRENT version id>`.
+- If they match but Google still returns `invalid_client`, the `client_id` in the secret is not a live Google **Web application** OAuth client ID. In Google Cloud Console → APIs & Services → Credentials, confirm the OAuth 2.0 Client ID (format `<project-number>-<random>.apps.googleusercontent.com`) still exists and matches the secret's `client_id`; recreate the Web client and update the secret if it was deleted. Also confirm `client_secret` is the matching secret for that same client. Then redeploy with the new secret version ID.
+
 ## Teardown
 
 ```bash
@@ -121,12 +175,12 @@ npx cdk destroy --profile personal \
   -c region=us-east-2
 ```
 
-This deletes the POC table, staging/web buckets, CloudFront distribution, Cognito user pool/domain/client, SSM client-ID parameter, logs, budget and Lambda. The external Secrets Manager secret `smfb-poc/google-oauth` is **not** deleted by the stack; delete it separately if desired:
+This deletes the POC table, staging/web buckets, CloudFront distribution, Cognito user pool/domain/client, SSM client-ID parameter, logs, budget and Lambda. The external Secrets Manager secret `google-oauth-client` is **not** deleted by the stack; delete it separately if desired:
 
 ```bash
 AWS_PROFILE=personal aws secretsmanager delete-secret \
   --region us-east-2 \
-  --secret-id smfb-poc/google-oauth \
+  --secret-id google-oauth-client \
   --force-delete-without-recovery
 ```
 
