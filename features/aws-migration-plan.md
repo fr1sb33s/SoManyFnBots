@@ -1,0 +1,253 @@
+# AWS Migration & Subscription Plan
+
+**Status:** In progress — DynamoDB conversion complete; serverless slice is next  
+**Last updated:** 2026-12-22  
+**Baseline commit:** `732d58c` (DynamoDB store)
+
+## 1. Goal
+
+Turn So Many Fn Bots from a local-first single-user tool into a multi-user, subscription-based service on AWS while keeping the local development experience and decoding quality intact.
+
+Target customer flow:
+
+1. User signs in (Google or email/password via Cognito).
+2. User uploads a Fortnite `.replay` from the browser (or eventually syncs replays to S3).
+3. The replay is decoded on AWS and stored in DynamoDB under that user's partition.
+4. The React app (static on S3 + CloudFront) shows the existing dashboard, match cards, rosters, eliminations, devices, favorites and opponents.
+5. A monthly subscription gates access/quotas.
+
+## 2. Current State
+
+Completed:
+
+- **DynamoDB match library** (`server/src/store.ts`) replaces SQLite at runtime.
+  - Single table, `pk`/`sk` string keys, on-demand billing, auto-created locally.
+  - Every item lives in a user partition: `pk = USER#<userId>`.
+  - Sort keys:
+    - `MATCH#<id>` — match summary + internal `realPlayerIds`, `hasOwner`, `legacyPlayers`
+    - `MATCHDETAIL#<id>` — players, teams, eliminations, parser library version
+    - `FAVORITE#<playerId>` — saved favorite player
+    - `WATCH#<path>` — automatic folder watcher state
+    - `META#<key>` — per-user migration markers
+  - Match IDs are deterministic from the replay fingerprint, so fingerprint lookup is a direct `GetItem`; summaries and details are separate items to avoid read amplification.
+- **Multi-user-ready store API:** every store method accepts an optional trailing `userId`; the HTTP API currently uses `SMFB_USER_ID` (default `local`) because there is no auth yet.
+- **Local DynamoDB:** `compose.yaml` has an `amazon/dynamodb-local` service on `127.0.0.1:8000` with persistent data under `./data/dynamodb`; the app service points at `http://dynamodb:8000`.
+- **Legacy SQLite migration:** on first start, an existing `data/so-many-fn-bots.db` is imported once (matches, players, favorites, watcher state) into the default user partition and marked `META#LEGACY_SQLITE_MIGRATED`. The SQLite file is read-only and left as a backup.
+- **Tests:** 72 Vitest tests pass. Store tests run against an in-process `dynalite` DynamoDB-compatible server (`server/test/dynamo-helper.ts`), so `npm test` needs no Docker, Java, or AWS credentials. Existing UI e2e suite passes against a local DynamoDB-compatible endpoint.
+- **Runtime still local-shaped:**
+  - Express 5 API serves the built React app.
+  - Uploads use multer → temporary `data/uploads/` → spawns `dotnet ReplayDecoder.dll` as a child process.
+  - `SMFB_WATCH_DIR` is a local filesystem poller.
+  - `better-sqlite3` remains a dependency for the one-time SQLite import.
+  - No authentication; `SMFB_USER_ID` is only a namespace, not a security boundary.
+  - `versions.txt` is `7`; bump it whenever a stored/decoded field changes.
+
+## 3. Target AWS Architecture
+
+```
+Browser (React SPA on S3, served through CloudFront)
+   │
+   ├─ CloudFront default behavior ──▶ private S3 static bucket (OAC)
+   │                                  SPA fallback: 403/404 → /index.html
+   │
+   ├─ CloudFront /api/* ──▶ API Gateway HTTP API (or Function URL)
+   │                           │
+   │                           ├─ Cognito JWT authorizer (Google / email login)
+   │                           └─ Lambda (container image: Node 22 + .NET 10 + parser DLL)
+   │                                  │
+   │                                  ├─ DynamoDB single table (on-demand)
+   │                                  └─ S3 replay staging bucket (presigned uploads)
+   │
+   └─ Direct browser upload ──▶ presigned S3 PUT/POST (no 6 MB Lambda payload limit)
+
+Cognito User Pool (Essentials, Google social + email/password)
+   └─ OAuth 2.0 authorization code + PKCE; access token sent as Bearer token to /api/*
+```
+
+Key decisions:
+
+- **Same-domain frontend/API:** CloudFront routes `/api/*` to the API and everything else to S3. This keeps the frontend's existing relative `/api/...` calls and avoids CORS.
+- **Cognito `sub` = `userId`:** never use email or display name as the partition key; users can change emails/names and identities can be linked later.
+- **No SQLite in the cloud path:** DynamoDB is the only database. Legacy SQLite import is a local/upgrade convenience only.
+- **No replay retention:** uploaded replays are staged in S3 for decoding, then deleted (plus a short lifecycle expiry rule as a safety net).
+- **Infrastructure as code from the first AWS resource:** use **AWS CDK in TypeScript** unless a different tool is preferred. CDK aligns with the existing TypeScript codebase and can define S3, CloudFront, Cognito, API Gateway/Function URL, Lambda container, IAM, DynamoDB, alarms and budgets in one stack.
+- **One primary AWS region** for Lambda, DynamoDB, S3 staging and SES; CloudFront is global. Keep all resources in the same region to avoid transfer costs/latency.
+- **Dev/stage/prod separation:** at minimum one dev stack and one prod stack (separate AWS accounts or stack prefixes) before taking payments.
+
+## 4. Phased Roadmap
+
+### Phase 0 — DynamoDB conversion (done, `732d58c`)
+
+- [x] Replace SQLite `MatchStore` with async DynamoDB store.
+- [x] Partition by `USER#<userId>` from the start.
+- [x] Add DynamoDB Local service to `compose.yaml` and env configuration.
+- [x] Auto-import legacy `data/so-many-fn-bots.db` once.
+- [x] Update API/importer/watcher/tests/README.
+- [x] Verify migration against the existing local library and run UI e2e against a local DynamoDB-compatible endpoint.
+
+### Phase 1 — S3 → Lambda → DynamoDB vertical slice (next)
+
+Goal: prove upload + decode + persistence on real AWS with real replays before moving all routes/frontend.
+
+- [ ] Create CDK project (e.g. `infra/`) and dev stack.
+- [ ] Provision DynamoDB table through IaC (on-demand; no auto-create required in cloud).
+  - Add a store option/env (e.g. `SMFB_DYNAMODB_AUTO_CREATE=false`) so cloud runtimes only use the pre-created table and need minimal IAM.
+- [ ] Provision S3 replay staging bucket:
+  - Block public access, default encryption, TLS-only bucket policy.
+  - Lifecycle rule to expire staged replay objects (e.g. 1 day) as a safety net.
+- [ ] Build Lambda container image from existing runtime pieces:
+  - Node 22, .NET 10 runtime, published `ReplayDecoder.dll`, server analysis code.
+  - Read uploaded replay from S3 into `/tmp`, run decoder, write summary/detail items to DynamoDB through the existing `MatchStore`.
+  - Install the Lambda Runtime Interface Client / adapter; choose Function URL or API Gateway HTTP API.
+  - Configure memory starting at 1–2 GB, timeout 60–120 s (Lambda max 15 min), `/tmp` staging; validate with large replays.
+  - IAM: only table read/write and staging bucket get/delete for the function.
+- [ ] Replace/parallel direct upload path:
+  - Add API to return a short-lived presigned S3 upload target (and an upload key/user prefix).
+  - Browser uploads `.replay` directly to S3 (bypasses Lambda/API Gateway 6–10 MB payload limit).
+  - After upload, trigger processing (API invoke first; S3 event later) and return the existing `ImportResult`-shaped response or a job status.
+  - Keep the existing multipart local route working for local development/self-hosting unless intentionally retired.
+- [ ] Set AWS Budgets + CloudWatch alarm (e.g. $5 or $10) before the first deploy.
+- [ ] Test with real replays: new import, duplicate detection, stale `versions.txt` reparse, decode failure, delete.
+- [ ] Decide on S3-event watcher replacement:
+  - Likely upload prefix + S3 event notification → decoder Lambda; retry/DLQ via SQS/EventBridge or DynamoDB state.
+  - Manual upload is sufficient for the first cloud milestone; folder watcher cannot read the user's local Demos folder from AWS.
+
+### Phase 2 — Serverless API and static frontend
+
+- [ ] Port all Express routes to Lambda (single container handler; keep route/response contracts unchanged):
+  - `GET /api/health`
+  - `GET /api/matches`, `GET /api/matches/:id`, `DELETE /api/matches/:id`
+  - `GET /api/opponents`
+  - `GET/POST/DELETE /api/favorites`
+  - Import/upload endpoints per Phase 1.
+- [ ] Remove local-only runtime assumptions from cloud handler:
+  - No disk uploads, no local watcher, no SQLite auto-migration, no local `versions.txt` file read if bundled in image or env.
+  - Ensure `versions.txt` is copied into the image and available to the Lambda handler.
+- [ ] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback.
+- [ ] Configure CloudFront `/api/*` behavior to API Gateway/Function URL; keep same-origin paths.
+- [ ] Add ACM certificate + Route 53 (or external DNS) when a domain is chosen; HTTPS only.
+- [ ] Add structured CloudWatch logging with short retention; avoid logging replay contents or tokens.
+- [ ] Run full e2e against the deployed dev stack; verify mobile layout and no external requests beyond intended API.
+
+### Phase 3 — Cognito authentication and real multi-user
+
+- [ ] Create Cognito User Pool (Essentials is the default; free up to 10,000 MAU/month) and public SPA app client (authorization code + PKCE).
+- [ ] Configure **Google** as a social identity provider first; optionally add Apple/Facebook/Amazon later. Social logins count toward the 10,000 free MAU tier.
+- [ ] Support email/password accounts; configure Managed Login/hosted UI or custom buttons; add verified SES domain/sender for production emails (pennies per 1,000 emails).
+- [ ] Choose MFA policy: prefer TOTP authenticator apps and/or email OTP; avoid SMS MFA to skip SNS per-message costs.
+- [ ] Add JWT validation:
+  - API Gateway/Function URL Cognito authorizer, or Lambda middleware verifying JWT signature, issuer, audience, expiry.
+  - Extract `sub` and pass it as `userId` to every `MatchStore` method.
+  - User-scope S3 staging prefixes and delete/upload APIs; never trust a client-supplied user ID.
+- [ ] Remove `SMFB_USER_ID` as the production namespace (keep local-dev fallback only behind explicit dev config).
+- [ ] Decide account-linking policy:
+  - Simplest launch: separate identities if same email uses Google vs password; or implement Pre Sign-up trigger + `AdminLinkProviderForUser` to link.
+  - Decide whether linking requires email verification; never auto-link unverified emails.
+- [ ] Test cross-user isolation (matches, details, favorites, opponents, uploads, deletes) with two real Cognito test users.
+- [ ] Local dev auth strategy: dev Cognito user pool (free tier), `cognito-local`/LocalStack, or a clearly dev-only auth bypass.
+
+### Phase 4 — Subscription, hardening, and operations
+
+- [ ] Pick billing provider (likely Stripe) and plan model (monthly subscription, trial, limits on uploads/matches).
+- [ ] Add billing/entitlement service (webhook → DynamoDB user/subscription record); enforce quotas/limits in API/Lambda.
+- [ ] Add API rate limiting / WAF if publicly exposed; abuse protection for uploads and replay decoding.
+- [ ] DynamoDB point-in-time recovery/backups; S3 versioning/lifecycle review; restore runbook.
+- [ ] CI/CD (GitHub Actions or similar): typecheck, tests, build container, deploy dev/prod via CDK; never commit secrets.
+- [ ] Observability: CloudWatch alarms (Lambda errors/throttles, API 5xx, DynamoDB throttles, budget alarms).
+- [ ] Privacy/terms: replay deletion policy, user data export/delete, log retention, data residency decisions.
+- [ ] Consider account/plan admin view across users (separate admin partition/table; current user-partition design is intentionally per-user).
+
+## 5. Cost Estimate (early stage, before subscriptions)
+
+Prices are approximate, US East (N. Virginia), excluding taxes; verify current AWS pricing before purchase.
+
+| Component | Estimated monthly cost | Notes |
+|---|---:|---|
+| S3 static + replay staging | ~$0.05–$0.25 | Egress through CloudFront; lifecycle deletes staged replays |
+| CloudFront | $0–$1 | Free tier typically covers 1 TB egress + 10M requests/month |
+| API Gateway / Function URL | ~$0 | Negligible at personal/early-subscriber scale |
+| Lambda decoder + API | $0–$1 | Always-free 1M requests + 400k GB-seconds/month; decoding occasional replays stays tiny |
+| DynamoDB on-demand | $0–$0.50 | Personal library well within free/usage costs; no provisioned capacity |
+| ECR container image | ~$0.05–$0.15 | Image registry storage (~0.5–1 GB) |
+| **Cognito** | **$0 up to 10,000 MAU** | Essentials default $0.015/MAU after 10k; Lite $0.0055/MAU (10k–100k), $0.0046 over 100k; Google/Apple social counts in 10k, enterprise SAML/OIDC has separate 50 free MAU then $0.015 |
+| SES (verification/password emails) | ~$0–$1 | ~$0.10 per 1,000 emails after allowances; avoid SMS MFA |
+| CloudWatch Logs | pennies | Set short retention |
+| Route 53 + domain (optional) | ~$0.50/mo + ~$10–15/yr | Only when custom domain is added |
+| **Total** | **~$0–$2/month early** | Before paying subscribers; add Stripe fees when monetizing |
+
+Cost guardrails: AWS Budgets alert, CloudWatch billing alarm, no NAT Gateway, no idle EC2/Lightsail unless chosen as an interim host, S3 lifecycle expiry on replay staging, short CloudWatch log retention, avoid SMS MFA.
+
+## 6. Important Technical Notes / Decisions
+
+- **Replay upload size:** Lambda synchronous payload limit is 6 MB (Function URL/Lambda invoke) and API Gateway 10 MB, while replays can be up to 250 MB and real files are often tens to hundreds of MB. Presigned S3 upload is mandatory for the cloud path.
+- **Decoder:** Lambda needs a custom container image with the .NET 10 runtime and compiled `ReplayDecoder.dll`; it spawns `dotnet` as a child process. `/tmp` is writable (default 512 MB, can increase up to 10 GB with extra cost). Verify memory/timeouts with the largest real replays before broad rollout.
+- **`better-sqlite3`:** retained for the one-time legacy SQLite migration in the shared server code; cloud runtime should not need or execute the migration path (consider making it conditional/removing from the container later).
+- **DynamoDB table creation:** local development auto-creates the table; production should create it in IaC and disable runtime auto-create for least-privilege IAM.
+- **Upload versioning:** `versions.txt` remains the analysis/stored-field version. Bump it when stored/decoded fields change; old matches reparse on re-upload or watcher re-scan. Cloud imports must embed/read the current version.
+- **Favorites/opponents:** computed from match items (`realPlayerIds` on summary; players in detail) rather than SQL joins. If library sizes grow, revisit with GSIs or compact precomputed aggregate items.
+- **Watcher in cloud:** filesystem watcher is local-only. Cloud auto-import would be S3 upload prefix + event notification; manual browser upload is the simpler first step.
+- **No replay retention:** current design deletes temporary uploads; S3 staging must likewise delete successfully decoded and failed uploads after a short period.
+- **Auth pricing details:** Cognito free tier is per AWS account/organization and does not expire after 12 months; Essentials is default for new pools, can switch tiers later. Use `sub` as user key.
+- **Vendor lock-in note:** DynamoDB/Lambda/S3/Cognito selected intentionally for AWS path; keep pure analysis in `server/src/analyze.ts` and store boundaries clean so local/self-hosted mode can continue.
+
+## 7. Open Questions / Decisions for Future Sessions
+
+- [ ] Confirm IaC tool: **AWS CDK (TypeScript)** vs SAM vs Terraform.
+- [ ] Choose primary AWS region and account layout (dev/prod separate accounts vs stacks).
+- [ ] Decide domain name / Route 53 vs existing registrar DNS.
+- [ ] Confirm upload UX: presigned upload + polling/status vs S3 event-driven job with status; decide if local multipart route stays for self-hosting.
+- [ ] Decide whether to add S3-event auto-import early or defer watcher parity until after launch.
+- [ ] Choose Cognito tier (start Essentials free; evaluate Lite when approaching 10k MAU) and allowed providers (Google + email first? Apple later?).
+- [ ] Decide account-linking behavior between Google and email/password identities.
+- [ ] Choose billing provider/subscription plans and free-tier limits.
+- [ ] Decide whether `better-sqlite3` legacy migration ships in the cloud image or remains local-only.
+
+## 8. Verification Checklist per Phase
+
+**Phase 1 Lambda smoke test**
+- [ ] Import a small/old replay and a large current replay; verify tracked real/bot/NPC counts and all match fields.
+- [ ] Verify duplicate upload returns duplicate; bump `versions.txt` and verify stale reparse path.
+- [ ] Verify corrupt replay returns a readable error and cleans staged object/temp files.
+- [ ] Confirm IAM only allows required table/bucket actions.
+- [ ] Confirm Budgets/alarm fires in a test or is configured.
+
+**Phase 2 API/frontend**
+- [ ] Existing UI e2e flows against CloudFront URL: dashboard, matches, detail, favorites, opponents, upload, delete, mobile 390 px.
+- [ ] No console errors, no unexpected external requests, HTTPS and SPA deep-link reload work.
+- [ ] Direct `/api/*` calls without proper auth fail once Cognito is enabled.
+
+**Phase 3 auth**
+- [ ] Google sign-in and email/password sign-up/sign-in work end-to-end.
+- [ ] Two users see only their own matches/favorites/opponents and cannot access each other by ID.
+- [ ] Token expiry/refresh works; API rejects invalid/expired/foreign-audience tokens.
+- [ ] Upload/delete endpoints are user-scoped; no userId accepted from untrusted input.
+
+## 9. Relevant Repo Files & Commands
+
+- `server/src/store.ts` — DynamoDB single-table `MatchStore`
+- `server/src/legacy-sqlite.ts` — one-time legacy SQLite reader
+- `server/src/app.ts` — Express routes (currently local/container server)
+- `server/src/watcher.ts` — local filesystem watcher using DynamoDB `WATCH#` state
+- `server/src/importer.ts` — decode → analyze → add/replace/dedupe
+- `server/test/dynamo-helper.ts` — dynalite in-process test server
+- `compose.yaml` — app + `amazon/dynamodb-local` local dev stack
+- `Dockerfile` — multi-stage Node 22 + .NET 10 runtime image
+- `versions.txt` — current upload/analysis version (`7`)
+- `README.md` — current local-first docs and configuration table
+
+Local dev commands:
+
+```bash
+docker compose up -d --build     # app + DynamoDB Local (data in ./data/dynamodb)
+npm test                         # 72 tests, dynalite; no Docker/Java required
+npm run typecheck
+npm run build
+```
+
+Useful environment variables (current):
+
+- `SMFB_DYNAMODB_ENDPOINT` — DynamoDB Local endpoint (unset for real AWS)
+- `SMFB_DYNAMODB_TABLE` — default `so-many-fn-bots`
+- `SMFB_DYNAMODB_REGION` — default `AWS_REGION` or `us-east-1`
+- `SMFB_USER_ID` — default `local`; temporary namespace, not auth
+- Existing `SMFB_DATA_DIR`, `SMFB_WATCH_*`, `SMFB_DOTNET`, `SMFB_PARSER_DLL`, `SMFB_DECODE_TIMEOUT_MS` remain for local runtime.
