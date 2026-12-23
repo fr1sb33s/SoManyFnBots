@@ -375,6 +375,50 @@ code {
   color: var(--accent);
 }
 
+.topbar-signout,
+.mobile-signout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.topbar-signout {
+  padding: 6px 11px;
+  border-radius: 999px;
+}
+
+.topbar-signout:hover,
+.mobile-signout:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.topbar-signout svg,
+.mobile-signout svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.mobile-signout {
+  display: none;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
 .auto-refresh-btn {
   display: inline-flex;
   align-items: center;
@@ -3371,6 +3415,10 @@ h2 {
     font-size: 13px;
   }
 
+  .mobile-signout {
+    display: inline-flex;
+  }
+
   .topbar {
     display: none;
   }
@@ -3400,6 +3448,16 @@ h2 {
 }
 
 @media (max-width: 760px) {
+  .sidebar-import {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+
+  .sidebar-import-text {
+    display: none;
+  }
+
   .dash-aside {
     grid-template-columns: 1fr;
   }

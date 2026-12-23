@@ -8,6 +8,7 @@ import {
   Info,
   LayoutDashboard,
   LoaderCircle,
+  LogOut,
   RefreshCw,
   ShieldCheck,
   Upload,
@@ -147,10 +148,26 @@ export function Layout() {
           </NavLink>
         </nav>
 
-        <button type="button" className="btn btn-primary sidebar-import" onClick={pickFiles}>
+        <button
+          type="button"
+          className="btn btn-primary sidebar-import"
+          onClick={pickFiles}
+          aria-label="Import replays"
+        >
           <Upload size={17} aria-hidden="true" />
-          <span>Import replays</span>
+          <span className="sidebar-import-text">Import replays</span>
         </button>
+        {cloudAuth && (
+          <button
+            type="button"
+            className="mobile-signout"
+            onClick={() => signOut()}
+            aria-label={signedInEmail ? `Sign out ${signedInEmail}` : 'Sign out'}
+            title={signedInEmail ? `Sign out ${signedInEmail}` : 'Sign out'}
+          >
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        )}
 
         <div className="sidebar-spacer" />
 
@@ -209,8 +226,19 @@ export function Layout() {
             </button>
             <span className="topbar-chip">
               <ShieldCheck size={14} aria-hidden="true" />
-              Local only
+              {cloudAuth ? 'Cloud · Google' : 'Local only'}
             </span>
+            {cloudAuth && (
+              <button
+                type="button"
+                className="topbar-signout"
+                onClick={() => signOut()}
+                title={signedInEmail ? `Signed in as ${signedInEmail} — sign out` : 'Sign out'}
+              >
+                <LogOut size={14} aria-hidden="true" />
+                <span>Sign out</span>
+              </button>
+            )}
           </div>
         </header>
 
