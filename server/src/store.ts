@@ -13,7 +13,7 @@ import {
   QueryCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { sha256Hex, sortSummaries, summarizeOpponents } from './analyze.js';
-import { readLegacySqliteLibrary, type LegacyWatchedFile } from './legacy-sqlite.js';
+import type { LegacyWatchedFile } from './legacy-sqlite.js';
 import type {
   EliminationBreakdown,
   DeviceBreakdown,
@@ -54,6 +54,8 @@ export interface MatchStoreOptions {
   legacySqlitePath?: string | null;
   /** Clock override used for favorite creation timestamps. */
   now?: () => string;
+  /** Auto-create the table when missing (default true; set false in cloud/IaC mode). */
+  autoCreateTable?: boolean;
 }
 
 export const DEFAULT_USER_ID = 'local';
@@ -138,6 +140,7 @@ export class MatchStore {
   private readonly defaultUserId: string;
   private readonly legacySqlitePath: string | null;
   private readonly now: () => string;
+  private readonly autoCreateTable: boolean;
   private readonly client: DynamoDBClient;
   private readonly doc: DynamoDBDocumentClient;
 
@@ -151,6 +154,7 @@ export class MatchStore {
     this.defaultUserId = userId;
     this.legacySqlitePath = options.legacySqlitePath ?? null;
     this.now = options.now ?? (() => new Date().toISOString());
+    this.autoCreateTable = options.autoCreateTable ?? true;
 
     const config: DynamoDBClientConfig = {
       region: options.region?.trim() || process.env.AWS_REGION?.trim() || 'us-east-1',
@@ -171,7 +175,7 @@ export class MatchStore {
   }
 
   async init(): Promise<void> {
-    await this.ensureTable();
+    if (this.autoCreateTable) await this.ensureTable();
     await this.migrateLegacySqlite();
   }
 
@@ -237,6 +241,7 @@ export class MatchStore {
     const marker = await this.getItem(user, LEGACY_SQLITE_MIGRATION_SK);
     if (marker) return;
 
+    const { readLegacySqliteLibrary } = await import('./legacy-sqlite.js');
     const library = readLegacySqliteLibrary(sqlitePath);
     let importedMatches = 0;
     for (const detail of library.matches) {

@@ -66,8 +66,113 @@ export function resolveDotnetPath(
   return exeName;
 }
 
+function spawnDecoderProcess(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+  missingRuntimeMessage: string,
+): Promise<RawReplayPayload> {
+  return new Promise<RawReplayPayload>((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const fail = (error: ReplayDecodeError) => {
+      if (settled) return;
+      settled = true;
+      clearTimer();
+      reject(error);
+    };
+
+    timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      const limit =
+        timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${timeoutMs} ms`;
+      fail(
+        new ReplayDecodeError(
+          `The decoder was stopped after ${limit} without finishing. The replay may be damaged or use a format the decoder cannot handle yet.`,
+        ),
+      );
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_OUTPUT_BYTES) {
+        child.kill();
+        fail(new ReplayDecodeError('The decoder produced more data than expected.'));
+        return;
+      }
+      stdout.push(chunk);
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      // Only keep the first chunk(s); error output from the decoder is one line.
+      if (!settled && stderrBytes < 16_384) {
+        stderr.push(chunk);
+        stderrBytes += chunk.length;
+      }
+    });
+
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        fail(new ReplayDecodeError(missingRuntimeMessage));
+        return;
+      }
+      fail(new ReplayDecodeError(`Could not start the replay decoder: ${error.message}`));
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+
+      if (code !== 0) {
+        let detail = Buffer.concat(stderr).toString('utf8').trim();
+        // Collapse multi-line output (e.g. runtime stack traces) into one line.
+        detail = detail.split(/\r?\n/).filter(Boolean)[0] ?? '';
+        detail = detail.replace(/^Could not decode replay:\s*/i, '');
+        fail(
+          new ReplayDecodeError(
+            detail ? `This replay could not be decoded: ${sanitizeError(detail)}` : 'This replay could not be decoded.',
+          ),
+        );
+        return;
+      }
+
+      try {
+        const text = Buffer.concat(stdout).toString('utf8');
+        const payload = JSON.parse(text) as RawReplayPayload;
+        if (!payload || typeof payload !== 'object' || !payload.replay || !Array.isArray(payload.players)) {
+          fail(new ReplayDecodeError('The decoder returned an unexpected result.'));
+          return;
+        }
+        settled = true;
+        clearTimer();
+        resolve(payload);
+      } catch {
+        fail(new ReplayDecodeError('The decoder returned a result that could not be read.'));
+      }
+    });
+  });
+}
+
 /**
- * Runs the C# decoder (`parser/Program.cs`) against a replay file.
+ * Runs the C# decoder (`parser/Program.cs`) through the `dotnet` host and a
+ * framework-dependent DLL. Used by the local/self-hosted server.
  */
 export class DotnetReplayDecoder implements ReplayDecoder {
   constructor(
@@ -85,106 +190,35 @@ export class DotnetReplayDecoder implements ReplayDecoder {
       );
     }
 
-    return new Promise<RawReplayPayload>((resolve, reject) => {
-      const child = spawn(this.dotnetPath, [this.dllPath, replayPath], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+    return spawnDecoderProcess(
+      this.dotnetPath,
+      [this.dllPath, replayPath],
+      this.timeoutMs,
+      'The .NET runtime was not found (looked on PATH and in the usual install folders such as ~/.dotnet and /usr/share/dotnet). Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server, or set SMFB_DOTNET to the full path of dotnet.',
+    );
+  }
+}
 
-      const stdout: Buffer[] = [];
-      const stderr: Buffer[] = [];
-      let stdoutBytes = 0;
-      let stderrBytes = 0;
-      let settled = false;
-      let timer: NodeJS.Timeout | undefined;
+/**
+ * Runs a self-contained published decoder executable directly (used by the
+ * cloud Lambda image so it does not need a system .NET runtime).
+ */
+export class ExecutableReplayDecoder implements ReplayDecoder {
+  constructor(
+    private readonly executablePath: string,
+    private readonly timeoutMs: number = DEFAULT_DECODE_TIMEOUT_MS,
+  ) {}
 
-      const clearTimer = () => {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-      };
-
-      const fail = (error: ReplayDecodeError) => {
-        if (settled) return;
-        settled = true;
-        clearTimer();
-        reject(error);
-      };
-
-      timer = setTimeout(() => {
-        child.kill('SIGKILL');
-        const limit =
-          this.timeoutMs >= 1000 ? `${Math.round(this.timeoutMs / 1000)} seconds` : `${this.timeoutMs} ms`;
-        fail(
-          new ReplayDecodeError(
-            `The decoder was stopped after ${limit} without finishing. The replay may be damaged or use a format the decoder cannot handle yet.`,
-          ),
-        );
-      }, this.timeoutMs);
-
-      child.stdout.on('data', (chunk: Buffer) => {
-        if (settled) return;
-        stdoutBytes += chunk.length;
-        if (stdoutBytes > MAX_OUTPUT_BYTES) {
-          child.kill();
-          fail(new ReplayDecodeError('The decoder produced more data than expected.'));
-          return;
-        }
-        stdout.push(chunk);
-      });
-
-      child.stderr.on('data', (chunk: Buffer) => {
-        // Only keep the first chunk(s); error output from the decoder is one line.
-        if (!settled && stderrBytes < 16_384) {
-          stderr.push(chunk);
-          stderrBytes += chunk.length;
-        }
-      });
-
-      child.on('error', (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') {
-          fail(
-            new ReplayDecodeError(
-              'The .NET runtime was not found (looked on PATH and in the usual install folders such as ~/.dotnet and /usr/share/dotnet). Install the .NET 10 SDK (https://dotnet.microsoft.com/download) and restart the server, or set SMFB_DOTNET to the full path of dotnet.',
-            ),
-          );
-          return;
-        }
-        fail(new ReplayDecodeError(`Could not start the replay decoder: ${error.message}`));
-      });
-
-      child.on('close', (code) => {
-        if (settled) return;
-
-        if (code !== 0) {
-          let detail = Buffer.concat(stderr).toString('utf8').trim();
-          // Collapse multi-line output (e.g. runtime stack traces) into one line.
-          detail = detail.split(/\r?\n/).filter(Boolean)[0] ?? '';
-          detail = detail.replace(/^Could not decode replay:\s*/i, '');
-          fail(
-            new ReplayDecodeError(
-              detail ? `This replay could not be decoded: ${sanitizeError(detail)}` : 'This replay could not be decoded.',
-            ),
-          );
-          return;
-        }
-
-        try {
-          const text = Buffer.concat(stdout).toString('utf8');
-          const payload = JSON.parse(text) as RawReplayPayload;
-          if (!payload || typeof payload !== 'object' || !payload.replay || !Array.isArray(payload.players)) {
-            fail(new ReplayDecodeError('The decoder returned an unexpected result.'));
-            return;
-          }
-          settled = true;
-          clearTimer();
-          resolve(payload);
-        } catch {
-          fail(new ReplayDecodeError('The decoder returned a result that could not be read.'));
-        }
-      });
-    });
+  decode(replayPath: string): Promise<RawReplayPayload> {
+    if (!existsSync(this.executablePath)) {
+      return Promise.reject(new ReplayDecodeError('The replay decoder executable was not found.'));
+    }
+    return spawnDecoderProcess(
+      this.executablePath,
+      [replayPath],
+      this.timeoutMs,
+      'The replay decoder executable was not found.',
+    );
   }
 }
 

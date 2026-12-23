@@ -8,12 +8,20 @@ parser/obj
 
 # Local data never goes into the image
 data
+
+# Local tooling artifacts
+aws
+awscliv2.zip
 fixtures
 *.replay
 *.log
 
 # Repo extras not needed to build or run the container
 .git
+infra
+features
+.env
+.env.example
 .gitignore
 docs
 .vscode

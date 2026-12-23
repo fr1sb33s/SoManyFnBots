@@ -1,7 +1,7 @@
 # AWS Migration & Subscription Plan
 
-**Status:** In progress — DynamoDB conversion complete; serverless slice is next  
-**Last updated:** 2026-12-22  
+**Status:** Phase 1 POC code implemented — awaiting first AWS deploy and smoke test  
+**Last updated:** 2026-12-23  
 **Baseline commit:** `732d58c` (DynamoDB store)
 
 ## 1. Goal
@@ -112,32 +112,31 @@ Key decisions:
 - [x] Update API/importer/watcher/tests/README.
 - [x] Verify migration against the existing local library and run UI e2e against a local DynamoDB-compatible endpoint.
 
-### Phase 1 — S3 → Lambda → DynamoDB vertical slice (next)
+### Phase 1 — S3 → Lambda → DynamoDB vertical slice (POC code ready, awaiting deploy)
 
 Goal: prove upload + decode + persistence on real AWS with real replays before moving all routes/frontend.
 
-- [ ] Create CDK project (e.g. `infra/`) and dev stack.
-- [ ] Provision DynamoDB table through IaC (on-demand; no auto-create required in cloud).
-  - Add a store option/env (e.g. `SMFB_DYNAMODB_AUTO_CREATE=false`) so cloud runtimes only use the pre-created table and need minimal IAM.
-- [ ] Provision S3 replay staging bucket:
-  - Block public access, default encryption, TLS-only bucket policy.
-  - Lifecycle rule to expire staged replay objects (e.g. 1 day) as a safety net.
-- [ ] Build Lambda container image from existing runtime pieces:
-  - Node 22, .NET 10 runtime, published `ReplayDecoder.dll`, server analysis code.
-  - Read uploaded replay from S3 into `/tmp`, run decoder, write summary/detail items to DynamoDB through the existing `MatchStore`.
-  - Install the Lambda Runtime Interface Client / adapter; choose Function URL or API Gateway HTTP API.
-  - Configure memory starting at 1–2 GB, timeout 60–120 s (Lambda max 15 min), `/tmp` staging; validate with large replays.
-  - IAM: only table read/write and staging bucket get/delete for the function.
-- [ ] Add a separate direct upload path for cloud mode:
-  - Add API to return a short-lived presigned S3 upload target (and an upload key/user prefix).
-  - Browser uploads `.replay` directly to S3 (bypasses Lambda/API Gateway 6–10 MB payload limit).
-  - After upload, trigger processing (API invoke first; S3 event later) and return the existing `ImportResult`-shaped response or a job status.
-  - **Keep the existing multipart local route and local `uploads/` temp-file cleanup fully working** for local/self-hosted mode. The frontend should choose upload behavior from deployment config (e.g. `VITE_UPLOAD_MODE` or server capability response), not hard-code cloud-only behavior.
-- [ ] Set AWS Budgets + CloudWatch alarm (e.g. $5 or $10) before the first deploy.
-- [ ] Test with real replays: new import, duplicate detection, stale `versions.txt` reparse, decode failure, delete.
+- [x] Create CDK project (`infra/`, `SmfbPocStack`) and POC dev stack.
+- [x] Provision DynamoDB table `so-many-fn-bots-poc` through IaC (on-demand; Lambda uses `autoCreateTable: false`).
+- [x] Provision S3 replay staging bucket: block public access, encryption, TLS-only policy, 1-day lifecycle cleanup, presigned-upload CORS.
+- [x] Build Lambda container image (`Dockerfile.lambda`):
+  - Node 22 Lambda base image + self-contained linux-x64 .NET 10 decoder executable (invariant globalization) + server analysis code.
+  - Handler (`server/src/lambda.ts`) downloads replay from S3 into `/tmp`, runs decoder, writes summary/detail items to DynamoDB through `MatchStore`, deletes the staged object.
+  - Function URL with CORS; 2048 MB memory, 120 s timeout, 1024 MB `/tmp`; IAM table read/write + staging bucket object permissions.
+- [x] Add a separate direct upload path for POC cloud mode:
+  - `POST /api/uploads` returns a short-lived presigned S3 upload target.
+  - Browser/client uploads `.replay` directly to S3 (bypasses Lambda/API Gateway 6–10 MB payload limit).
+  - `POST /api/uploads/complete` triggers synchronous decode and returns the existing `ImportResult` shape.
+  - **Existing multipart local route and local `uploads/` temp-file cleanup remain untouched** for local/self-hosted mode.
+- [x] Set AWS Budget `smfb-poc-monthly` ($10 default, optional email recipients at 50/80/100% actual + 100% forecasted) and one-week log retention.
+- [x] Add `scripts/poc-smoke.mjs` and `infra/README.md` runbook (all AWS commands run by the user with `--profile personal`).
+- [ ] Run `cdk bootstrap` / `cdk deploy` in `<AWS_ACCOUNT_ID>` / `us-east-2` and smoke-test with real replays (new import, duplicate, stale reparse, decode failure, delete).
+- [ ] Tune Lambda memory/timeout based on real replay timings; add Lambda error/throttle CloudWatch alarm if desired.
 - [ ] Decide on S3-event watcher replacement:
   - Likely upload prefix + S3 event notification → decoder Lambda; retry/DLQ via SQS/EventBridge or DynamoDB state.
   - Manual upload is sufficient for the first cloud milestone; folder watcher cannot read the user's local Demos folder from AWS.
+
+POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/lambda.ts`, `scripts/poc-smoke.mjs`, `infra/README.md`.
 
 ### Phase 2 — Serverless API and static frontend
 
