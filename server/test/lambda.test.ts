@@ -60,6 +60,12 @@ afterAll(async () => {
 });
 
 describe('POC Lambda handler', () => {
+  it('serves public runtime config', async () => {
+    const response = await handler(event('GET', '/api/config'));
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ authMode: 'poc', uploadMode: 's3' });
+  });
+
   it('serves health without auth and protects API routes with the POC key', async () => {
     const health = await handler(event('GET', '/api/health'));
     expect(health.statusCode).toBe(200);
@@ -140,7 +146,7 @@ describe('POC Lambda handler', () => {
       headers: Record<string, string>;
     };
     expect(body.method).toBe('PUT');
-    expect(body.key).toMatch(/^uploads\/[0-9a-f-]+\/match\.replay$/);
+    expect(body.key).toMatch(/^uploads\/poc\/[0-9a-f-]+\/match\.replay$/);
     expect(body.uploadUrl).toContain('smfb-poc-test-bucket');
     expect(body.uploadUrl).toContain(body.key);
     expect(body.headers['Content-Type']).toBe('application/octet-stream');
@@ -154,5 +160,31 @@ describe('POC Lambda handler', () => {
     const response = await handler(authorized('POST', '/api/uploads/complete', { key: '../secret' }));
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body)).toMatchObject({ error: { code: 'BAD_UPLOAD_KEY' } });
+  });
+
+  it('advertises Cognito config and requires a bearer token when Cognito is configured', async () => {
+    process.env.SMFB_COGNITO_USER_POOL_ID = 'us-east-1_TestPool';
+    process.env.SMFB_COGNITO_CLIENT_ID = 'test-client-id';
+    process.env.SMFB_COGNITO_DOMAIN = 'https://smfb-test.auth.us-east-1.amazoncognito.com';
+    try {
+      const config = await handler(event('GET', '/api/config'));
+      expect(config.statusCode).toBe(200);
+      expect(JSON.parse(config.body)).toEqual({
+        authMode: 'cognito',
+        uploadMode: 's3',
+        cognito: {
+          domain: 'https://smfb-test.auth.us-east-1.amazoncognito.com',
+          clientId: 'test-client-id',
+          region: 'us-east-1',
+        },
+      });
+      const unauthorized = await handler(event('GET', '/api/matches'));
+      expect(unauthorized.statusCode).toBe(401);
+      expect(JSON.parse(unauthorized.body)).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
+    } finally {
+      delete process.env.SMFB_COGNITO_USER_POOL_ID;
+      delete process.env.SMFB_COGNITO_CLIENT_ID;
+      delete process.env.SMFB_COGNITO_DOMAIN;
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -13,12 +13,16 @@ import {
 import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ecr_assets from 'aws-cdk-lib/aws-ecr-assets';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 function findRepoRoot(start: string): string {
@@ -33,8 +37,10 @@ function findRepoRoot(start: string): string {
 const repoRoot = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 
 export interface SmfbPocStackProps extends StackProps {
-  /** Temporary shared secret for POC endpoints (required). */
-  pocApiKey?: string;
+  /** Secrets Manager secret containing Google OAuth client_id/client_secret. */
+  googleSecretName?: string;
+  /** Cognito hosted UI domain prefix (must be globally unique in the region). */
+  cognitoDomainPrefix?: string;
   /** Optional AWS Budget email recipient. */
   budgetEmail?: string;
   /** Monthly POC budget amount in USD. */
@@ -45,29 +51,15 @@ export class SmfbPocStack extends Stack {
   constructor(scope: Construct, id: string, props: SmfbPocStackProps) {
     super(scope, id, props);
 
-    const pocApiKey = props.pocApiKey?.trim();
-    if (!pocApiKey || pocApiKey.length < 16) {
-      throw new Error(
-        'Pass a POC API key of at least 16 characters: npx cdk deploy --profile personal -c pocApiKey="$(openssl rand -hex 24)"',
-      );
-    }
-
     const uploadVersion = Number(readFileSync(path.join(repoRoot, 'versions.txt'), 'utf8').trim());
     if (!Number.isSafeInteger(uploadVersion) || uploadVersion < 1) {
       throw new Error('versions.txt must contain a positive integer.');
     }
 
     const webDist = path.join(repoRoot, 'web', 'dist');
-    const webAssetsDir = path.join(webDist, 'assets');
-    const webBundle = existsSync(webAssetsDir)
-      ? readdirSync(webAssetsDir)
-          .filter((name) => name.endsWith('.js'))
-          .map((name) => readFileSync(path.join(webAssetsDir, name), 'utf8'))
-          .join('\n')
-      : '';
-    if (!existsSync(path.join(webDist, 'index.html')) || !webBundle.includes('/api/uploads')) {
+    if (!existsSync(path.join(webDist, 'index.html'))) {
       throw new Error(
-        'web/dist is missing or is not a cloud build. Build the cloud frontend first: VITE_CLOUD_MODE=poc npm run build -w web (or npm run build:web from infra).',
+        'web/dist is missing. Build the frontend first: npm run build -w web (or npm run build:web from infra).',
       );
     }
 
@@ -108,6 +100,40 @@ export class SmfbPocStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
 
+    const cognitoDomainPrefix = props.cognitoDomainPrefix?.trim() || `smfb-poc-${this.account}`;
+    const googleSecretName = props.googleSecretName?.trim() || 'smfb-poc/google-oauth';
+    const cognitoClientIdParameterName = '/smfb-poc/cognito-client-id';
+
+    const userPool = new cognito.UserPool(this, 'UserPool', {
+      userPoolName: 'so-many-fn-bots-poc-users',
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      standardAttributes: {
+        email: { required: true, mutable: true },
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    const userPoolDomain = userPool.addDomain('HostedDomain', {
+      cognitoDomain: { domainPrefix: cognitoDomainPrefix },
+    });
+
+    const googleSecret = secretsmanager.Secret.fromSecretNameV2(
+      this,
+      'GoogleOAuthSecret',
+      googleSecretName,
+    );
+    const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
+      userPool,
+      clientId: googleSecret.secretValueFromJson('client_id').unsafeUnwrap(),
+      clientSecretValue: googleSecret.secretValueFromJson('client_secret'),
+      scopes: ['openid', 'email', 'profile'],
+      attributeMapping: {
+        email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+      },
+    });
+
     const decoderFn = new lambda.DockerImageFunction(this, 'DecoderFunction', {
       code: lambda.DockerImageCode.fromImageAsset(repoRoot, {
         file: 'Dockerfile.lambda',
@@ -124,7 +150,10 @@ export class SmfbPocStack extends Stack {
         SMFB_DYNAMODB_REGION: Stack.of(this).region,
         SMFB_USER_ID: 'poc',
         SMFB_UPLOAD_BUCKET: stagingBucket.bucketName,
-        SMFB_POC_API_KEY: pocApiKey,
+        SMFB_COGNITO_USER_POOL_ID: userPool.userPoolId,
+        SMFB_COGNITO_DOMAIN: userPoolDomain.baseUrl(),
+        SMFB_COGNITO_CLIENT_ID_PARAM: cognitoClientIdParameterName,
+        SMFB_COGNITO_REGION: Stack.of(this).region,
         SMFB_PARSER_EXE: '/var/task/parser/ReplayDecoder',
         SMFB_UPLOAD_VERSION: String(uploadVersion),
         SMFB_DECODE_TIMEOUT_MS: '60000',
@@ -141,7 +170,7 @@ export class SmfbPocStack extends Stack {
       authType: lambda.FunctionUrlAuthType.NONE,
       cors: {
         allowedOrigins: ['*'],
-        allowedHeaders: ['content-type', 'x-smfb-poc-key'],
+        allowedHeaders: ['content-type', 'authorization'],
         allowedMethods: [lambda.HttpMethod.ALL],
         exposedHeaders: ['content-type'],
         maxAge: Duration.minutes(10),
@@ -198,6 +227,47 @@ function handler(event) {
       },
     });
 
+    const appBaseUrl = `https://${distribution.distributionDomainName}`;
+    const callbackUrl = `${appBaseUrl}/auth/callback`;
+    const userPoolClient = userPool.addClient('WebClient', {
+      userPoolClientName: 'so-many-fn-bots-web',
+      generateSecret: false,
+      supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.GOOGLE],
+      authFlows: { userSrp: false, userPassword: false, custom: false },
+      oAuth: {
+        flows: { authorizationCodeGrant: true, implicitCodeGrant: false },
+        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
+        callbackUrls: [callbackUrl],
+        logoutUrls: [`${appBaseUrl}/`],
+        defaultRedirectUri: callbackUrl,
+      },
+    });
+    userPoolClient.node.addDependency(googleProvider);
+
+    new ssm.StringParameter(this, 'CognitoClientIdParameter', {
+      parameterName: cognitoClientIdParameterName,
+      stringValue: userPoolClient.userPoolClientId,
+      description: 'Cognito web app client ID for So Many Fn Bots POC',
+    });
+
+    // The client ID is only known after the CloudFront distribution exists, so
+    // the Lambda reads it from SSM at runtime (avoids a CloudFormation cycle).
+    // Use a standalone policy so Lambda does not depend on the SSM parameter.
+    const cognitoClientIdArn = Stack.of(this).formatArn({
+      service: 'ssm',
+      resource: 'parameter',
+      resourceName: cognitoClientIdParameterName.replace(/^\//, ''),
+    });
+    const cognitoClientIdPolicy = new iam.Policy(this, 'CognitoClientIdParamRead', {
+      statements: [
+        new iam.PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [cognitoClientIdArn],
+        }),
+      ],
+    });
+    if (decoderFn.role) cognitoClientIdPolicy.attachToRole(decoderFn.role);
+
     new s3deploy.BucketDeployment(this, 'WebDeployment', {
       sources: [s3deploy.Source.asset(webDist)],
       destinationBucket: webBucket,
@@ -244,17 +314,24 @@ function handler(event) {
     });
 
     new CfnOutput(this, 'AppUrl', {
-      value: `https://${distribution.distributionDomainName}`,
-      description: 'CloudFront URL for the POC web app (API is same-origin under /api/*).',
+      value: appBaseUrl,
+      description: 'CloudFront URL for the POC web app (sign in with Google; API is under /api/*).',
     });
     new CfnOutput(this, 'FunctionUrl', {
       value: functionUrl.url,
-      description: 'Base URL for the POC Lambda (routes under /api/*).',
+      description: 'Base URL for the POC Lambda (routes under /api/*; requires Cognito bearer token).',
     });
     new CfnOutput(this, 'WebBucketName', { value: webBucket.bucketName });
     new CfnOutput(this, 'TableName', { value: table.tableName });
     new CfnOutput(this, 'StagingBucketName', { value: stagingBucket.bucketName });
-    new CfnOutput(this, 'PocApiKeyHeader', { value: 'x-smfb-poc-key' });
+    new CfnOutput(this, 'CognitoDomain', { value: userPoolDomain.baseUrl() });
+    new CfnOutput(this, 'CognitoClientId', { value: userPoolClient.userPoolClientId });
+    new CfnOutput(this, 'CognitoUserPoolId', { value: userPool.userPoolId });
+    new CfnOutput(this, 'GoogleRedirectUri', {
+      value: `${userPoolDomain.baseUrl()}/oauth2/idpresponse`,
+      description: 'Authorized redirect URI to use in the Google OAuth client.',
+    });
+    new CfnOutput(this, 'GoogleOAuthSecretName', { value: googleSecretName });
     new CfnOutput(this, 'BudgetName', { value: 'smfb-poc-monthly' });
     if (!props.budgetEmail) {
       new CfnOutput(this, 'BudgetNotice', {

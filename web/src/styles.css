@@ -3614,9 +3614,9 @@ h2 {
 }
 
 
-/* POC access key gate (cloud POC build only) */
+/* Auth gate (Cognito cloud builds only) */
 
-.poc-gate {
+.auth-gate {
   display: grid;
   min-height: 100vh;
   place-items: center;
@@ -3626,7 +3626,7 @@ h2 {
     var(--bg);
 }
 
-.poc-gate-card {
+.auth-gate-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3638,7 +3638,7 @@ h2 {
   box-shadow: 0 24px 60px -36px rgba(0, 0, 0, 0.9);
 }
 
-.poc-gate-icon {
+.auth-gate-icon {
   display: grid;
   place-items: center;
   width: 46px;
@@ -3649,52 +3649,31 @@ h2 {
   color: var(--accent);
 }
 
-.poc-gate-card h1 {
+.auth-gate-card h1 {
   margin: 4px 0 0;
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.03em;
 }
 
-.poc-gate-card p {
+.auth-gate-card p {
   margin: 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
 }
 
-.poc-gate-label {
-  margin-top: 6px;
-  color: var(--faint);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.poc-gate-input {
+.auth-gate-card .btn {
+  justify-content: center;
   width: 100%;
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: rgba(5, 10, 16, 0.65);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
 }
 
-.poc-gate-input:focus {
-  outline: none;
-  border-color: rgba(200, 255, 62, 0.45);
-  box-shadow: 0 0 0 3px rgba(200, 255, 62, 0.1);
-}
-
-.poc-gate-error {
+.auth-gate-error {
   color: var(--danger) !important;
   font-size: 12px !important;
 }
 
-.poc-key-reset {
+.auth-signout {
   margin-top: 8px;
   padding: 0;
   border: 0;
@@ -3708,6 +3687,6 @@ h2 {
   cursor: pointer;
 }
 
-.poc-key-reset:hover {
+.auth-signout:hover {
   color: var(--accent);
 }

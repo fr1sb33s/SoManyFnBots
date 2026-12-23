@@ -1,3 +1,5 @@
+import { clearTokens, getAccessToken } from './cognitoAuth';
+import { getRuntimeConfig } from './runtimeConfig';
 import type { FavoritePlayer, ImportResult, MatchDetail, MatchSummary, OpponentReport } from '../types';
 
 export class ApiError extends Error {
@@ -26,54 +28,31 @@ async function readResponse<T>(response: Response): Promise<T> {
   throw new ApiError(message, response.status, code);
 }
 
-export const isCloudPocMode = import.meta.env.VITE_CLOUD_MODE === 'poc';
-const POC_KEY_STORAGE_KEY = 'smfb:poc-key';
-
-export function getPocKey(): string {
-  try {
-    return window.localStorage.getItem(POC_KEY_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-export function setPocKey(key: string): void {
-  try {
-    window.localStorage.setItem(POC_KEY_STORAGE_KEY, key);
-  } catch {
-    // Ignore storage failures (private mode / blocked storage).
-  }
-}
-
-export function clearPocKey(): void {
-  try {
-    window.localStorage.removeItem(POC_KEY_STORAGE_KEY);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
 async function authHeaders(init?: RequestInit): Promise<Headers> {
   const headers = new Headers(init?.headers);
-  if (isCloudPocMode) {
-    const key = getPocKey();
-    if (key) headers.set('x-smfb-poc-key', key);
+  if (getRuntimeConfig().authMode === 'cognito') {
+    const token = await getAccessToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
   }
   return headers;
 }
 
 async function request<T>(input: string, init?: RequestInit): Promise<T> {
+  const config = getRuntimeConfig();
   let response: Response;
   try {
     response = await fetch(input, { ...init, headers: await authHeaders(init) });
   } catch {
     throw new ApiError(
-      isCloudPocMode
-        ? 'Could not reach the So Many Fn Bots API. Check your connection and try again.'
-        : 'Could not reach the local So Many Fn Bots server. Is it still running?',
+      config.authMode === 'local'
+        ? 'Could not reach the local So Many Fn Bots server. Is it still running?'
+        : 'Could not reach the So Many Fn Bots API. Check your connection and try again.',
       0,
       'NETWORK',
     );
+  }
+  if (response.status === 401 && config.authMode === 'cognito') {
+    clearTokens();
   }
   return readResponse<T>(response);
 }
@@ -121,7 +100,7 @@ export const api = {
   },
 
   async importReplay(file: File): Promise<ImportResult> {
-    if (!isCloudPocMode) {
+    if (getRuntimeConfig().uploadMode !== 's3') {
       const form = new FormData();
       form.append('replay', file, file.name);
       return request<ImportResult>('/api/matches/import', { method: 'POST', body: form });
@@ -168,21 +147,3 @@ export const api = {
     });
   },
 };
-
-/** Verifies a POC access key before the app starts loading data in cloud mode. */
-export async function checkPocKey(key: string): Promise<boolean> {
-  let response: Response;
-  try {
-    response = await fetch('/api/matches', { headers: { 'x-smfb-poc-key': key } });
-  } catch {
-    throw new ApiError(
-      'Could not reach the So Many Fn Bots API. Check your connection and try again.',
-      0,
-      'NETWORK',
-    );
-  }
-  if (response.ok) return true;
-  if (response.status === 401) return false;
-  await readResponse(response);
-  return false;
-}

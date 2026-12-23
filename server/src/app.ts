@@ -73,6 +73,10 @@ export function createApp({ store, decoder, dataDir, uploadVersion, webDist }: A
     res.json({ ok: true, name: 'so-many-fn-bots', version: '0.1.0' });
   });
 
+  app.get('/api/config', (_req, res) => {
+    res.json({ authMode: 'local', uploadMode: 'multipart' });
+  });
+
   app.get(
     '/api/matches',
     asyncHandler(async (_req, res) => {

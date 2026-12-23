@@ -1,6 +1,6 @@
 # AWS Migration & Subscription Plan
 
-**Status:** Phase 1 + Phase 2 deployed and verified end-to-end on AWS; Phase 3 (Cognito auth) next  
+**Status:** Phases 1–2 verified on AWS; Phase 3 (Cognito Google-only auth) implemented — awaiting deploy/verification  
 **Last updated:** 2026-12-23  
 **Baseline commit:** `732d58c` (DynamoDB store)
 
@@ -129,14 +129,14 @@ Goal: prove upload + decode + persistence on real AWS with real replays before m
   - `POST /api/uploads/complete` triggers synchronous decode and returns the existing `ImportResult` shape.
   - **Existing multipart local route and local `uploads/` temp-file cleanup remain untouched** for local/self-hosted mode.
 - [x] Set AWS Budget `smfb-poc-monthly` ($10 default, optional email recipients at 50/80/100% actual + 100% forecasted) and one-week log retention.
-- [x] Add `scripts/poc-smoke.mjs` and `infra/README.md` runbook (all AWS commands run by the user with `--profile personal`).
+- [x] Add `infra/README.md` runbook (all AWS commands run by the user with `--profile personal`).
 - [ ] Run `cdk bootstrap` / `cdk deploy` in `<AWS_ACCOUNT_ID>` / `us-east-2` and smoke-test with real replays (new import, duplicate, stale reparse, decode failure, delete).
 - [ ] Tune Lambda memory/timeout based on real replay timings; add Lambda error/throttle CloudWatch alarm if desired.
 - [ ] Decide on S3-event watcher replacement:
   - Likely upload prefix + S3 event notification → decoder Lambda; retry/DLQ via SQS/EventBridge or DynamoDB state.
   - Manual upload is sufficient for the first cloud milestone; folder watcher cannot read the user's local Demos folder from AWS.
 
-POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/lambda.ts`, `scripts/poc-smoke.mjs`, `infra/README.md`.
+POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/lambda.ts`, `infra/README.md`.
 
 ### Phase 2 — Serverless API and static frontend (done, deployed and verified)
 
@@ -152,28 +152,23 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
   - `versions.txt` copied into the image and supplied as `SMFB_UPLOAD_VERSION`.
 - [x] Deploy web build (`web/dist`) to private S3 behind CloudFront with OAC and SPA fallback (CloudFront Function rewrites extension-less routes to `/index.html`).
 - [x] Configure CloudFront `/api/*` behavior to the Lambda Function URL (same-origin, CACHING_DISABLED, ALL_VIEWER_EXCEPT_HOST_HEADER) so the frontend's relative `/api/...` calls work unchanged.
-- [x] Cloud frontend build mode (`VITE_CLOUD_MODE=poc`): POC access-key gate (key stored in browser localStorage, never in bundle), `x-smfb-poc-key` header on API calls, presigned S3 upload flow; default local build still uses multipart uploads and has no gate.
+- [x] POC cloud frontend (originally `VITE_CLOUD_MODE=poc`; since replaced by runtime `/api/config` in Phase 3): access-key gate, key header on API calls, presigned S3 upload flow; local build kept multipart uploads and no gate.
 - [x] Redeploy dev stack and run full e2e against the CloudFront `AppUrl`: access-key gate, upload replay via presigned S3, Lambda decode to DynamoDB, and list/detail rendering verified.
 - [ ] Add ACM certificate + Route 53 (or external DNS) when a domain is chosen; HTTPS only. (CloudFront default HTTPS works for POC; custom domain later.)
 - [x] Add structured CloudWatch logging with short retention (one-week log group on Lambda); avoid logging replay contents or tokens.
-- [ ] Replace the temporary shared-key gate with Cognito in Phase 3.
+- [x] Replace the temporary shared-key gate with Cognito (Phase 3 code ready; deployed stack updated on next deploy).
 
-### Phase 3 — Cognito authentication and real multi-user
+### Phase 3 — Cognito authentication and real multi-user (Google-only, code ready)
 
-- [ ] Create Cognito User Pool (Essentials is the default; free up to 10,000 MAU/month) and public SPA app client (authorization code + PKCE).
-- [ ] Configure **Google** as a social identity provider first; optionally add Apple/Facebook/Amazon later. Social logins count toward the 10,000 free MAU tier.
-- [ ] Support email/password accounts; configure Managed Login/hosted UI or custom buttons; add verified SES domain/sender for production emails (pennies per 1,000 emails).
-- [ ] Choose MFA policy: prefer TOTP authenticator apps and/or email OTP; avoid SMS MFA to skip SNS per-message costs.
-- [ ] Add JWT validation:
-  - API Gateway/Function URL Cognito authorizer, or Lambda middleware verifying JWT signature, issuer, audience, expiry.
-  - Extract `sub` and pass it as `userId` to every `MatchStore` method.
-  - User-scope S3 staging prefixes and delete/upload APIs; never trust a client-supplied user ID.
-- [ ] Remove `SMFB_USER_ID` as the cloud/production namespace; keep it **only** for local/self-hosted mode (and explicit local dev) behind clear config so local mode needs no Cognito account.
-- [ ] Decide account-linking policy:
-  - Simplest launch: separate identities if same email uses Google vs password; or implement Pre Sign-up trigger + `AdminLinkProviderForUser` to link.
-  - Decide whether linking requires email verification; never auto-link unverified emails.
-- [ ] Test cross-user isolation (matches, details, favorites, opponents, uploads, deletes) with two real Cognito test users.
-- [ ] Local dev auth strategy: dev Cognito user pool (free tier), `cognito-local`/LocalStack, or a clearly dev-only auth bypass.
+- [x] Create Cognito User Pool (Essentials default; free up to 10,000 MAU/month), hosted UI domain (`smfb-poc-<account>`), and public SPA app client (authorization code + PKCE, no client secret, refresh token only in explicit auth flows).
+- [x] Configure **Google** as the only identity provider (subject to user request); app client `SupportedIdentityProviders: [Google]`; Google client_id/client_secret referenced from AWS Secrets Manager via dynamic reference (no secrets in CDK/template). Email/password and extra providers deferred.
+- [ ] Add email/SES branding and MFA policy later if native accounts are ever added (Google-only POC has no Cognito emails or SMS).
+- [x] Add JWT validation in the Lambda (`aws-jwt-verify` CognitoJwtVerifier, access token, user pool + app client audience) and pass `sub` as `userId` to every `MatchStore` call, including `importReplayFile`.
+- [x] User-scope S3 staging prefixes (`uploads/<userSub>/...`) and validate upload keys on complete; all matches/favorites/opponents/deletes filter by `sub`; never trust client-supplied userId.
+- [x] Frontend Google OAuth authorization-code + PKCE flow (`startGoogleLogin`, `/auth/callback` token exchange, refresh, `Authorization: Bearer` API header, sign-out); AuthGate replaces POC key gate; runtime config from public `GET /api/config`. Cloud frontend uses runtime config so the same static bundle works locally and in AWS.
+- [x] Cognito client ID resolved from SSM parameter (`/smfb-poc/cognito-client-id`) because callback URLs depend on the CloudFront domain (avoids a CloudFormation dependency cycle); Lambda has a narrowly scoped `ssm:GetParameter` policy.
+- [ ] Deploy stack and verify Google login → callback → app, uploads, sign-out; verify two Google users are isolated.
+- [ ] Local dev auth strategy: local Express `/api/config` returns `authMode: local`, `uploadMode: multipart`; local mode remains auth-free with `SMFB_USER_ID=local` (Cognito-local/LocalStack optional later).
 
 ### Phase 4 — Subscription, hardening, and operations
 

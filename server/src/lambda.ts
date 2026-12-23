@@ -13,6 +13,8 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
+import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { importReplayFile, sanitizeFileName } from './importer.js';
 import { ExecutableReplayDecoder, ReplayDecodeError, DEFAULT_DECODE_TIMEOUT_MS } from './parser.js';
 import { MatchStore } from './store.js';
@@ -52,11 +54,61 @@ let storePromise: Promise<MatchStore> | undefined;
 let uploadVersionPromise: Promise<number> | undefined;
 let s3Client: S3Client | undefined;
 let decoder: ExecutableReplayDecoder | undefined;
+let cognitoVerifier: ReturnType<typeof CognitoJwtVerifier.create> | undefined;
+let ssmClient: SSMClient | undefined;
+let cognitoClientIdPromise: Promise<string | null> | undefined;
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing required environment variable ${name}.`);
   return value;
+}
+
+function runtimeRegion(): string {
+  return (
+    process.env.SMFB_COGNITO_REGION?.trim() ||
+    process.env.SMFB_DYNAMODB_REGION?.trim() ||
+    process.env.AWS_REGION?.trim() ||
+    'us-east-2'
+  );
+}
+
+async function getCognitoClientId(): Promise<string | null> {
+  const direct = process.env.SMFB_COGNITO_CLIENT_ID?.trim();
+  if (direct) return direct;
+  const parameterName = process.env.SMFB_COGNITO_CLIENT_ID_PARAM?.trim();
+  if (!parameterName) return null;
+  if (!cognitoClientIdPromise) {
+    cognitoClientIdPromise = (async () => {
+      if (!ssmClient) ssmClient = new SSMClient({ region: runtimeRegion() });
+      const output = await ssmClient.send(new GetParameterCommand({ Name: parameterName }));
+      return output.Parameter?.Value?.trim() || null;
+    })().catch(() => null);
+  }
+  return cognitoClientIdPromise;
+}
+
+async function cognitoConfig(): Promise<{
+  userPoolId: string;
+  clientId: string;
+  domain: string;
+  region: string;
+} | null> {
+  const userPoolId = process.env.SMFB_COGNITO_USER_POOL_ID?.trim();
+  if (!userPoolId) return null;
+  const clientId = await getCognitoClientId();
+  if (!clientId) return null;
+  return {
+    userPoolId,
+    clientId,
+    domain: process.env.SMFB_COGNITO_DOMAIN?.trim() || '',
+    region: runtimeRegion(),
+  };
+}
+
+function safeUserSegment(userId: string): string {
+  const cleaned = userId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+  return cleaned || 'user';
 }
 
 function getStore(): Promise<MatchStore> {
@@ -145,20 +197,52 @@ function requirePocAuth(event: LambdaHttpEvent): void {
   }
 }
 
+async function authenticate(event: LambdaHttpEvent): Promise<string> {
+  const cognito = await cognitoConfig();
+  if (!cognito) {
+    // Legacy/local POC fallback when Cognito env vars are not configured (tests/dev).
+    requirePocAuth(event);
+    return process.env.SMFB_USER_ID?.trim() || 'poc';
+  }
+
+  const authorization = headerValue(event, 'authorization')?.trim();
+  if (!authorization || !authorization.toLowerCase().startsWith('bearer ')) {
+    throw new LambdaHttpError(401, 'UNAUTHORIZED', 'Sign in with Google to continue.');
+  }
+  const token = authorization.slice(7).trim();
+  if (!token) throw new LambdaHttpError(401, 'UNAUTHORIZED', 'Sign in with Google to continue.');
+  if (!cognitoVerifier) {
+    cognitoVerifier = CognitoJwtVerifier.create({
+      userPoolId: cognito.userPoolId,
+      tokenUse: 'access',
+      clientId: cognito.clientId,
+    });
+  }
+  try {
+    const payload = await cognitoVerifier.verify(token);
+    if (typeof payload.sub !== 'string' || !payload.sub) {
+      throw new Error('Token has no subject.');
+    }
+    return payload.sub;
+  } catch {
+    throw new LambdaHttpError(401, 'UNAUTHORIZED', 'Your session has expired. Sign in again.');
+  }
+}
+
 function isNotFoundError(error: unknown): boolean {
   const name = (error as { name?: string } | null)?.name;
   const status = (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode;
   return name === 'NotFound' || name === 'NoSuchKey' || status === 404;
 }
 
-async function createPresignedUpload(event: LambdaHttpEvent): Promise<LambdaHttpResult> {
+async function createPresignedUpload(event: LambdaHttpEvent, userId: string): Promise<LambdaHttpResult> {
   const body = parseJsonBody<{ fileName?: unknown }>(event);
   const requestedName = typeof body.fileName === 'string' && body.fileName.trim() ? body.fileName : 'replay.replay';
   if (path.extname(requestedName).toLowerCase() !== '.replay') {
     throw new LambdaHttpError(400, 'INVALID_FILE_TYPE', 'Only Fortnite .replay files can be imported.');
   }
   const bucket = requiredEnv('SMFB_UPLOAD_BUCKET');
-  const key = `${UPLOAD_KEY_PREFIX}${randomUUID()}/${sanitizeFileName(requestedName)}`;
+  const key = `${UPLOAD_KEY_PREFIX}${safeUserSegment(userId)}/${randomUUID()}/${sanitizeFileName(requestedName)}`;
   const uploadUrl = await getSignedUrl(
     getS3(),
     new PutObjectCommand({
@@ -177,10 +261,11 @@ async function createPresignedUpload(event: LambdaHttpEvent): Promise<LambdaHttp
   });
 }
 
-async function completeUpload(event: LambdaHttpEvent): Promise<LambdaHttpResult> {
+async function completeUpload(event: LambdaHttpEvent, userId: string): Promise<LambdaHttpResult> {
   const body = parseJsonBody<{ key?: unknown; fileName?: unknown }>(event);
   const key = typeof body.key === 'string' ? body.key.trim() : '';
-  if (!key || !key.startsWith(UPLOAD_KEY_PREFIX) || key.includes('..')) {
+  const userPrefix = `${UPLOAD_KEY_PREFIX}${safeUserSegment(userId)}/`;
+  if (!key || !key.startsWith(userPrefix) || key.includes('..')) {
     throw new LambdaHttpError(400, 'BAD_UPLOAD_KEY', 'Provide the upload key returned when the upload was created.');
   }
   const originalName =
@@ -220,6 +305,7 @@ async function completeUpload(event: LambdaHttpEvent): Promise<LambdaHttpResult>
         uploadVersion: await getUploadVersion(),
         filePath: replayPath,
         originalName,
+        userId,
       });
       return jsonResponse(result.duplicate || result.reparsed ? 200 : 201, result);
     } catch (error) {
@@ -246,19 +332,36 @@ export async function handler(event: LambdaHttpEvent): Promise<LambdaHttpResult>
       return jsonResponse(200, { ok: true, name: 'so-many-fn-bots', version: '0.1.0' });
     }
 
-    requirePocAuth(event);
+    if (method === 'GET' && pathname === '/api/config') {
+      const cognito = await cognitoConfig();
+      return jsonResponse(200, {
+        authMode: cognito ? 'cognito' : 'poc',
+        uploadMode: 's3',
+        ...(cognito
+          ? {
+              cognito: {
+                domain: cognito.domain,
+                clientId: cognito.clientId,
+                region: cognito.region,
+              },
+            }
+          : {}),
+      });
+    }
+
+    const userId = await authenticate(event);
 
     if (method === 'GET' && pathname === '/api/matches') {
-      const matches = await (await getStore()).list();
+      const matches = await (await getStore()).list(userId);
       return jsonResponse(200, { matches });
     }
 
     if (method === 'GET' && pathname === '/api/opponents') {
-      return jsonResponse(200, await (await getStore()).opponentReport());
+      return jsonResponse(200, await (await getStore()).opponentReport(userId));
     }
 
     if (method === 'GET' && pathname === '/api/favorites') {
-      return jsonResponse(200, { favorites: await (await getStore()).listFavorites() });
+      return jsonResponse(200, { favorites: await (await getStore()).listFavorites(userId) });
     }
 
     if (method === 'POST' && pathname === '/api/favorites') {
@@ -272,14 +375,14 @@ export async function handler(event: LambdaHttpEvent): Promise<LambdaHttpResult>
           'Provide both a player ID (max 200 chars) and a username (max 120 chars).',
         );
       }
-      const result = await (await getStore()).addFavorite(playerId, name);
+      const result = await (await getStore()).addFavorite(playerId, name, userId);
       return jsonResponse(result.created ? 201 : 200, result);
     }
 
     const favoriteRoute = /^\/api\/favorites\/([^/]+)$/.exec(pathname);
     if (favoriteRoute && method === 'DELETE') {
       const playerId = decodeURIComponent(favoriteRoute[1]);
-      const removed = await (await getStore()).removeFavorite(playerId);
+      const removed = await (await getStore()).removeFavorite(playerId, userId);
       if (!removed) {
         throw new LambdaHttpError(404, 'FAVORITE_NOT_FOUND', 'That player is not in your favorites.');
       }
@@ -291,22 +394,22 @@ export async function handler(event: LambdaHttpEvent): Promise<LambdaHttpResult>
       const id = decodeURIComponent(matchRoute[1]);
       const store = await getStore();
       if (method === 'GET') {
-        const match = await store.get(id);
+        const match = await store.get(id, userId);
         if (!match) throw new LambdaHttpError(404, 'MATCH_NOT_FOUND', 'That match is not in your library.');
         return jsonResponse(200, { match });
       }
       if (method === 'DELETE') {
-        const removed = await store.remove(id);
+        const removed = await store.remove(id, userId);
         if (!removed) throw new LambdaHttpError(404, 'MATCH_NOT_FOUND', 'That match is not in your library.');
         return jsonResponse(200, { ok: true });
       }
     }
 
     if (method === 'POST' && pathname === '/api/uploads') {
-      return await createPresignedUpload(event);
+      return await createPresignedUpload(event, userId);
     }
     if (method === 'POST' && pathname === '/api/uploads/complete') {
-      return await completeUpload(event);
+      return await completeUpload(event, userId);
     }
 
     throw new LambdaHttpError(404, 'NOT_FOUND', 'API route not found.');

@@ -5,7 +5,14 @@ import { SmfbPocStack } from '../lib/smfb-poc-stack.js';
 const app = new App();
 const account = app.node.tryGetContext('account') ?? process.env.CDK_DEFAULT_ACCOUNT;
 const region = app.node.tryGetContext('region') ?? process.env.CDK_DEFAULT_REGION ?? 'us-east-2';
-const pocApiKey = app.node.tryGetContext('pocApiKey') ?? process.env.SMFB_POC_API_KEY;
+const googleSecretNameRaw = app.node.tryGetContext('googleSecretName');
+const googleSecretName =
+  typeof googleSecretNameRaw === 'string' && googleSecretNameRaw.trim() ? googleSecretNameRaw.trim() : undefined;
+const cognitoDomainPrefixRaw = app.node.tryGetContext('cognitoDomainPrefix');
+const cognitoDomainPrefix =
+  typeof cognitoDomainPrefixRaw === 'string' && cognitoDomainPrefixRaw.trim()
+    ? cognitoDomainPrefixRaw.trim()
+    : undefined;
 const budgetEmailRaw = app.node.tryGetContext('budgetEmail');
 const budgetEmail = typeof budgetEmailRaw === 'string' && budgetEmailRaw.trim() ? budgetEmailRaw.trim() : undefined;
 const budgetAmountUsd = Number(app.node.tryGetContext('budgetAmountUsd') ?? '10');
@@ -16,7 +23,8 @@ if (!Number.isFinite(budgetAmountUsd) || budgetAmountUsd <= 0) {
 
 new SmfbPocStack(app, 'SmfbPocStack', {
   env: account ? { account: String(account), region: String(region) } : { region: String(region) },
-  pocApiKey: typeof pocApiKey === 'string' ? pocApiKey : undefined,
+  googleSecretName,
+  cognitoDomainPrefix,
   budgetEmail,
   budgetAmountUsd,
 });

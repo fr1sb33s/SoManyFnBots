@@ -13,7 +13,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { clearPocKey, isCloudPocMode } from '../lib/api';
+import { getSignedInUser, signOut } from '../lib/cognitoAuth';
+import { getRuntimeConfig } from '../lib/runtimeConfig';
 import { useMatches, type ImportStatus } from '../lib/MatchesContext';
 
 function LogoMark() {
@@ -74,6 +75,8 @@ export function Layout() {
   const location = useLocation();
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+  const cloudAuth = getRuntimeConfig().authMode === 'cognito';
+  const signedInEmail = cloudAuth ? getSignedInUser()?.email : null;
 
   // Whole-window drag and drop: drop .replay files anywhere to import them.
   useEffect(() => {
@@ -154,31 +157,24 @@ export function Layout() {
         <div className="engine-card">
           <div className="engine-status">
             <span className={`status-dot${loadError ? ' is-offline' : ''}`} aria-hidden="true" />
-            {loadError ? 'API offline' : isCloudPocMode ? 'Cloud POC' : 'Local engine'}
+            {loadError ? 'API offline' : cloudAuth ? 'Cloud · Google' : 'Local engine'}
           </div>
           <p>
             {loadError
-              ? isCloudPocMode
-                ? 'Could not reach the cloud API. Check the access key or try again shortly.'
+              ? cloudAuth
+                ? 'Could not reach the cloud API. Check your connection or sign out and back in.'
                 : 'Could not reach the local So Many Fn Bots server. Start it with npm run dev.'
-              : isCloudPocMode
-                ? 'Decoded on AWS. This preview is protected by the shared POC access key.'
+              : cloudAuth
+                ? `Signed in${signedInEmail ? ` as ${signedInEmail}` : ''}. Replays are decoded on AWS.`
                 : 'Replays are decoded on this machine and never leave it.'}
           </p>
-          {isCloudPocMode && (
-            <button
-              type="button"
-              className="poc-key-reset"
-              onClick={() => {
-                clearPocKey();
-                window.location.reload();
-              }}
-            >
-              Change access key
+          {cloudAuth && (
+            <button type="button" className="auth-signout" onClick={() => signOut()}>
+              Sign out
             </button>
           )}
         </div>
-        <div className="sidebar-foot">v0.1.0 · {isCloudPocMode ? 'aws poc' : 'local-first'}</div>
+        <div className="sidebar-foot">v0.1.0 · {cloudAuth ? 'aws' : 'local-first'}</div>
       </aside>
 
       <div className="main">
