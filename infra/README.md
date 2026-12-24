@@ -139,6 +139,12 @@ API requests require an `Authorization: Bearer <Cognito access token>` header (t
 
 Local development (Docker Compose app + DynamoDB Local) is unchanged: `/api/config` returns `authMode: local`, `uploadMode: multipart`, and there is no login gate.
 
+## Desktop auto-upload agent
+
+Cloud users can install a small desktop watcher (`smfb-agent`) that monitors their Fortnite Demos folder and auto-uploads new replays via the same presigned S3 flow. The stack now registers the agent's loopback OAuth callback `http://localhost:53682/callback` on the Cognito app client, so redeploy the stack before using `login`.
+
+See [`../docs/desktop-agent.md`](../docs/desktop-agent.md) for building the standalone executable, Google login, watching the Demos folder, and cron/Task Scheduler examples.
+
 ## Seed local DynamoDB library into your cloud account
 
 Once Google sign-in works, you can copy your existing local DynamoDB library into your cloud user partition (`USER#<cognito-sub>`). The script is idempotent: it upserts match summaries, match details and favorites, rewrites `pk`/`userId` to your Cognito `sub`, and leaves existing cloud items untouched. It skips `WATCH#` watcher state and `META#` migration markers.

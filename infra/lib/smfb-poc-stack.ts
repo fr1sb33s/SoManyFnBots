@@ -245,7 +245,9 @@ function handler(event) {
       oAuth: {
         flows: { authorizationCodeGrant: true, implicitCodeGrant: false },
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
-        callbackUrls: [callbackUrl],
+        // The loopback callback lets the desktop upload agent sign in via
+        // OAuth authorization code + PKCE without a client secret.
+        callbackUrls: [callbackUrl, 'http://localhost:53682/callback'],
         logoutUrls: [`${appBaseUrl}/`],
         defaultRedirectUri: callbackUrl,
       },

@@ -34,7 +34,7 @@ Everything is decoded on your machine. No account, no cloud, no telemetry, no re
 
 The database is **Amazon DynamoDB**. Docker Compose starts a local **DynamoDB Local** container automatically. When running from source, point `SMFB_DYNAMODB_ENDPOINT` at DynamoDB Local (or omit it and use normal AWS credentials/region for a real DynamoDB table).
 
-> **AWS migration in progress:** local/self-hosted mode remains fully supported. For the optional AWS serverless POC (S3 + Lambda + DynamoDB), see [`features/aws-migration-plan.md`](features/aws-migration-plan.md) and [`infra/README.md`](infra/README.md).
+> **AWS migration in progress:** local/self-hosted mode remains fully supported. For the optional AWS serverless POC (S3 + Lambda + DynamoDB + Google sign-in), see [`features/aws-migration-plan.md`](features/aws-migration-plan.md) and [`infra/README.md`](infra/README.md). Cloud users can auto-upload replays with the desktop watcher — see [`docs/desktop-agent.md`](docs/desktop-agent.md) (the local Docker watcher below is unchanged).
 
 ## Quick start
 

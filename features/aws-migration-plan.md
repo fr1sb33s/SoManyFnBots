@@ -1,6 +1,6 @@
 # AWS Migration & Subscription Plan
 
-**Status:** Phases 1–2 verified on AWS; Phase 3 (Cognito Google-only auth) implemented — awaiting deploy/verification  
+**Status:** Phases 1–3 deployed and verified on AWS (Google-only Cognito auth, uploads, sign-out, cloud seed); desktop auto-upload agent implemented — awaiting stack update/live verification  
 **Last updated:** 2026-12-23  
 **Baseline commit:** `732d58c` (DynamoDB store)
 
@@ -158,7 +158,7 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 - [x] Add structured CloudWatch logging with short retention (one-week log group on Lambda); avoid logging replay contents or tokens.
 - [x] Replace the temporary shared-key gate with Cognito (Phase 3 code ready; deployed stack updated on next deploy).
 
-### Phase 3 — Cognito authentication and real multi-user (Google-only, code ready)
+### Phase 3 — Cognito authentication and real multi-user (Google-only, deployed and verified)
 
 - [x] Create Cognito User Pool (Essentials default; free up to 10,000 MAU/month), hosted UI domain (`smfb-poc-<account>`), and public SPA app client (authorization code + PKCE, no client secret, refresh token only in explicit auth flows).
 - [x] Configure **Google** as the only identity provider (subject to user request); app client `SupportedIdentityProviders: [Google]`; Google client_id/client_secret referenced from AWS Secrets Manager secret `google-oauth-client` via dynamic reference (no secrets in CDK/template); optional `-c googleSecretVersion=<version-id>` forces refresh after rotation. Email/password and extra providers deferred.
@@ -169,8 +169,21 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 - [x] Cognito client ID resolved from SSM parameter (`/smfb-poc/cognito-client-id`) because callback URLs depend on the CloudFront domain (avoids a CloudFormation dependency cycle); Lambda has a narrowly scoped `ssm:GetParameter` policy.
 - [x] One-time local DynamoDB → cloud seed helper (`npm run seed:cloud -- --profile personal --target-user <cognito-sub> [--apply]`) copies matches/details/favorites and rewrites `pk`/`userId` to the Cognito `sub` (idempotent, dry-run by default; documented in `infra/README.md`).
 - [x] One-command deploy wrapper (`npm run deploy:cloud -- --profile personal` / `scripts/deploy-cloud.sh`) preflights toolchain/Docker/AWS credentials, verifies the target account, auto-pins the current Google secret version, preserves budget settings, rebuilds all artifacts, and runs `cdk deploy`.
-- [ ] Deploy stack and verify Google login → callback → app, uploads, sign-out; verify two Google users are isolated.
-- [ ] Local dev auth strategy: local Express `/api/config` returns `authMode: local`, `uploadMode: multipart`; local mode remains auth-free with `SMFB_USER_ID=local` (Cognito-local/LocalStack optional later).
+- [x] Deploy stack and verify Google login → callback → app, uploads, delete, and sign-out (verified via CloudFront AppUrl).
+- [ ] Verify two Google users are isolated end-to-end (store/API isolation covered by tests).
+- [x] Local dev auth strategy: local Express `/api/config` returns `authMode: local`, `uploadMode: multipart`; local mode remains auth-free with `SMFB_USER_ID=local` (Cognito-local/LocalStack optional later).
+
+### Phase 3b — Desktop auto-upload agent (`smfb-agent`)
+
+Goal: give cloud users the same automatic folder watcher experience as the local Docker watcher, without requiring AWS credentials or running Docker.
+
+- [x] Google/Cognito OAuth authorization-code + PKCE loopback login (`http://localhost:53682/callback`) with refresh tokens stored locally (`~/.smfb/credentials.json`, mode 0600); Cognito app client callback URL added in CDK.
+- [x] CLI commands `login`, `logout`, `status`, `watch` (Node built-ins only; `runCli` requires no AWS SDK).
+- [x] Remote watcher reuses presigned S3 upload → decode API, waits for files to settle, persists per-file state in `~/.smfb/state.json`, retries failures with exponential backoff, never modifies/deletes source replays; supports `--once` for cron/Task Scheduler.
+- [x] Standalone executable build (`npm run build:agent-exe`: esbuild bundle + Node 22 SEA + postject) for Windows `.exe` and macOS/Linux binaries.
+- [ ] Deploy updated stack (loopback callback URL) and verify real Google desktop login + auto-upload from a Fortnite Demos folder.
+- [ ] Add CI packaging/signing for Windows/macOS/Linux executables and optional installer helpers (Task Scheduler/systemd/launchd).
+- [ ] Live verification: repeated scans skip unchanged files, corrupt replay retries, `--once` cron mode works against CloudFront.
 
 ### Phase 4 — Subscription, hardening, and operations
 
@@ -250,7 +263,7 @@ Cost guardrails: AWS Budgets alert, CloudWatch billing alarm, no NAT Gateway, no
 - [ ] Direct `/api/*` calls without proper auth fail once Cognito is enabled.
 
 **Phase 3 auth**
-- [ ] Google sign-in and email/password sign-up/sign-in work end-to-end in cloud mode.
+- [ ] Google sign-in works end-to-end in cloud mode (email/password providers deferred).
 - [ ] Two users see only their own matches/favorites/opponents and cannot access each other by ID.
 - [ ] Token expiry/refresh works; API rejects invalid/expired/foreign-audience tokens.
 - [ ] Upload/delete endpoints are user-scoped; no userId accepted from untrusted input.
