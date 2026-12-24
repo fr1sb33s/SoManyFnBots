@@ -87,19 +87,33 @@ export CDK_DEFAULT_REGION=us-east-2
 npx cdk bootstrap aws://<AWS_ACCOUNT_ID>/us-east-2 --profile personal
 ```
 
-Then deploy:
+Then deploy (recommended one-command wrapper):
+
+```bash
+# From the repo root:
+npm run deploy:cloud -- --profile personal
+
+# Or directly:
+./scripts/deploy-cloud.sh --profile personal
+```
+
+The deploy script checks Node 22.12+, .NET 10, Docker, and AWS credentials; resolves the account from STS (refusing a mismatched `--account`); automatically pins the current `AWSCURRENT` Secrets Manager version for the Google OAuth secret; preserves the existing deployed budget email/limit unless overridden; rebuilds the parser, server, web app, and CDK app; and runs `cdk deploy`. Pass `--yes` for non-interactive CDK approval, `--budget-email you@example.com`/`--budget-amount 10` to set budget values explicitly, or `--skip-build` to reuse existing artifacts. Run `./scripts/deploy-cloud.sh --help` for all options. If `dotnet` is not on `PATH`, set `SMFB_DOTNET=/path/to/dotnet` or `DOTNET_ROOT=/path/to/dotnet`.
+
+Manual CDK deploy alternative:
 
 ```bash
 npx cdk deploy --profile personal \
   -c account=<AWS_ACCOUNT_ID> \
   -c region=us-east-2 \
+  -c googleSecretName=google-oauth-client \
+  -c googleSecretVersion="<secret-version-id>" \
   -c budgetEmail="you@example.com" \
   -c budgetAmountUsd=10
 ```
 
 Optional contexts:
 - `-c googleSecretName=google-oauth-client` (default)
-- `-c googleSecretVersion=<version-id>` (optional; needed to force a refresh after updating the secret)
+- `-c googleSecretVersion=<version-id>` (optional; needed to force a refresh after updating the secret; the wrapper resolves this automatically)
 - `-c cognitoDomainPrefix=smfb-poc-<AWS_ACCOUNT_ID>` (default; must be globally unique in the region; update the Google redirect URI if changed)
 
 `-c budgetEmail`/`-c budgetAmountUsd` are optional; without `budgetEmail` the budget has no email subscribers. First deploy builds `Dockerfile.lambda` locally with Docker, pushes to ECR, and creates CloudFront/Cognito resources (several minutes).

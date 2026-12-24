@@ -17,6 +17,7 @@
     "build": "npm run build:parser && npm run build -w server && npm run build -w web",
     "build:parser": "dotnet build parser/ReplayDecoder.csproj -c Release --nologo",
     "start": "npm run start -w server",
+    "deploy:cloud": "bash scripts/deploy-cloud.sh",
     "seed:cloud": "npm run build -w server && node scripts/seed-cloud.mjs",
     "test": "npm run test -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web"

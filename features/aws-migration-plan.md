@@ -168,6 +168,7 @@ POC implementation files: `infra/` (CDK app), `Dockerfile.lambda`, `server/src/l
 - [x] Frontend Google OAuth authorization-code + PKCE flow (`startGoogleLogin`, `/auth/callback` token exchange, refresh, `Authorization: Bearer` API header, sign-out); AuthGate replaces POC key gate; runtime config from public `GET /api/config`. Cloud frontend uses runtime config so the same static bundle works locally and in AWS.
 - [x] Cognito client ID resolved from SSM parameter (`/smfb-poc/cognito-client-id`) because callback URLs depend on the CloudFront domain (avoids a CloudFormation dependency cycle); Lambda has a narrowly scoped `ssm:GetParameter` policy.
 - [x] One-time local DynamoDB → cloud seed helper (`npm run seed:cloud -- --profile personal --target-user <cognito-sub> [--apply]`) copies matches/details/favorites and rewrites `pk`/`userId` to the Cognito `sub` (idempotent, dry-run by default; documented in `infra/README.md`).
+- [x] One-command deploy wrapper (`npm run deploy:cloud -- --profile personal` / `scripts/deploy-cloud.sh`) preflights toolchain/Docker/AWS credentials, verifies the target account, auto-pins the current Google secret version, preserves budget settings, rebuilds all artifacts, and runs `cdk deploy`.
 - [ ] Deploy stack and verify Google login → callback → app, uploads, sign-out; verify two Google users are isolated.
 - [ ] Local dev auth strategy: local Express `/api/config` returns `authMode: local`, `uploadMode: multipart`; local mode remains auth-free with `SMFB_USER_ID=local` (Cognito-local/LocalStack optional later).
 
