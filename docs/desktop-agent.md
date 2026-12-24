@@ -97,7 +97,26 @@ Options:
 
 Environment overrides: `SMFB_AGENT_HOME` (state/credentials directory), `SMFB_API_URL`, `SMFB_WATCH_DIR`.
 
-## 5. Run it on a schedule (cron / Task Scheduler)
+## 5. Run detached in the background
+
+Use `start` instead of `watch` to run the watcher detached from your terminal:
+
+```bash
+# starts a background process, writes ~/.smfb/agent.pid and logs to ~/.smfb/agent.log
+smfb-agent start --dir "/mnt/c/Users/<You>/AppData/Local/FortniteGame/Saved/Demos"
+
+smfb-agent status   # shows PID and log path while running
+smfb-agent stop     # graceful SIGTERM, then SIGKILL after 5s if needed
+```
+
+The background process keeps running after you close the terminal (as long as the OS/WSL distro stays up) and is safe to start again later; `start` refuses to launch a second copy while one is running. Re-run `start` after a reboot, or install it with systemd/Windows Task Scheduler for boot persistence:
+
+- **Windows:** create a Task Scheduler task that runs `smfb-agent.exe start ...` or `smfb-agent.exe watch ...` at logon.
+- **Linux/WSL with systemd:** add a `~/.config/systemd/user/smfb-agent.service` whose `ExecStart` runs `smfb-agent watch --dir ...` directly (use `Type=simple`, `Restart=on-failure`; don't use `start` inside a unit), then `systemctl --user enable --now smfb-agent`.
+
+The log file grows by one scan summary per interval; rotate/truncate `~/.smfb/agent.log` if desired. `status` also warns about stale PID files and `stop` cleans them up.
+
+## 6. Run it on a schedule (cron / Task Scheduler)
 
 `watch --once` performs one scan, respects the same settle/retry state, and exits. It exits non-zero when a new upload/decode failure occurred, so a scheduler can show a failed run; retries still back off using the saved state.
 

@@ -11,7 +11,7 @@
  *   npm run build:agent-exe -- --output dist-agent/smfb-agent-custom
  */
 import { spawnSync } from 'node:child_process';
-import { access, chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -91,31 +91,49 @@ async function main() {
   await rm(blobPath, { force: true });
   run(process.execPath, ['--experimental-sea-config', seaConfigPath], { cwd: root });
 
-  await copyFile(targetNode, executable);
-  if (process.platform === 'darwin') {
-    spawnSync('codesign', ['--remove-signature', executable], { stdio: 'inherit' });
-  }
-
-  const { inject } = await import('postject');
-  await inject(executable, 'NODE_SEA_BLOB', await readFile(blobPath), {
-    sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',
-    machoSegmentName: 'NODE_SEA',
-    overwrite: true,
-  });
-
-  if (isWindowsTarget) {
-    // Node SEA currently only supports injection on the host platform; this
-    // guard catches accidental cross-builds that produce an unusable binary.
-    if (process.platform !== 'win32') {
-      console.warn(
-        'Warning: built a .exe using a non-Windows Node SEA runtime. Test the executable on Windows before distributing it.',
-      );
+  // Build at a temporary path then atomically replace the destination so
+  // rebuilds work on Linux/macOS even while an older agent executable is running.
+  const tempExecutable = `${executable}.building-${process.pid}`;
+  try {
+    await copyFile(targetNode, tempExecutable);
+    if (process.platform === 'darwin') {
+      spawnSync('codesign', ['--remove-signature', tempExecutable], { stdio: 'inherit' });
     }
-  } else {
-    await chmod(executable, 0o755);
-  }
-  if (process.platform === 'darwin') {
-    run('codesign', ['--sign', '-', executable]);
+
+    const { inject } = await import('postject');
+    await inject(tempExecutable, 'NODE_SEA_BLOB', await readFile(blobPath), {
+      sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',
+      machoSegmentName: 'NODE_SEA',
+      overwrite: true,
+    });
+
+    if (isWindowsTarget) {
+      // Node SEA currently only supports injection on the host platform; this
+      // guard catches accidental cross-builds that produce an unusable binary.
+      if (process.platform !== 'win32') {
+        console.warn(
+          'Warning: built a .exe using a non-Windows Node SEA runtime. Test the executable on Windows before distributing it.',
+        );
+      }
+    } else {
+      await chmod(tempExecutable, 0o755);
+    }
+    if (process.platform === 'darwin') {
+      run('codesign', ['--sign', '-', tempExecutable]);
+    }
+    try {
+      await rename(tempExecutable, executable);
+    } catch (renameError) {
+      if (['EPERM', 'EBUSY', 'EACCES'].includes(renameError?.code)) {
+        throw new Error(
+          `Could not replace ${path.relative(root, executable)}; stop any running smfb-agent process and rebuild.`,
+        );
+      }
+      throw renameError;
+    }
+  } catch (error) {
+    await rm(tempExecutable, { force: true }).catch(() => undefined);
+    throw error;
   }
 
   console.log(`Built ${path.relative(root, executable)}`);

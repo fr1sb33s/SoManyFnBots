@@ -513,7 +513,13 @@ describe('agent CLI parsing', () => {
     });
   });
 
-  it('returns help for no arguments and rejects unknown commands/options', () => {
+  it('parses start/stop commands and rejects unknown commands/options', () => {
+    expect(parseAgentArgs(['start', '--dir', '/tmp/demos', '--settle=10'])).toMatchObject({
+      command: 'start',
+      dir: '/tmp/demos',
+      settleMs: 10_000,
+    });
+    expect(parseAgentArgs(['stop']).command).toBe('stop');
     expect(parseAgentArgs([]).command).toBe('help');
     expect(() => parseAgentArgs(['bogus'])).toThrow(/Unknown command/);
     expect(() => parseAgentArgs(['watch', '--dir'])).toThrow(/requires a value/);

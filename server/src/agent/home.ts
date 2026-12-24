@@ -34,6 +34,13 @@ export interface AgentState {
   files: Record<string, WatchedUploadState>;
 }
 
+export interface AgentDaemonInfo {
+  pid: number;
+  startedAt: string;
+  watchDir: string;
+  apiUrl: string;
+}
+
 export function agentHomeDir(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.SMFB_AGENT_HOME?.trim();
   return override ? path.resolve(override) : path.join(os.homedir(), '.smfb');
@@ -54,15 +61,19 @@ export class AgentStore {
   readonly configPath: string;
   readonly credentialsPath: string;
   readonly statePath: string;
+  readonly pidPath: string;
+  readonly logPath: string;
 
   constructor(homeDir: string = agentHomeDir()) {
     this.homeDir = path.resolve(homeDir);
     this.configPath = path.join(this.homeDir, 'config.json');
     this.credentialsPath = path.join(this.homeDir, 'credentials.json');
     this.statePath = path.join(this.homeDir, 'state.json');
+    this.pidPath = path.join(this.homeDir, 'agent.pid');
+    this.logPath = path.join(this.homeDir, 'agent.log');
   }
 
-  private async ensureHome(): Promise<void> {
+  async ensureHome(): Promise<void> {
     await mkdir(this.homeDir, { recursive: true, mode: 0o700 });
   }
 
@@ -142,5 +153,28 @@ export class AgentStore {
 
   async saveState(state: AgentState): Promise<void> {
     await this.writeJson(this.statePath, state, 0o600);
+  }
+
+  async loadDaemon(): Promise<AgentDaemonInfo | null> {
+    try {
+      const value = await this.readJson<Partial<AgentDaemonInfo>>(this.pidPath);
+      if (!value || typeof value.pid !== 'number' || !Number.isInteger(value.pid) || value.pid <= 0) return null;
+      return {
+        pid: value.pid,
+        startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
+        watchDir: typeof value.watchDir === 'string' ? value.watchDir : '',
+        apiUrl: typeof value.apiUrl === 'string' ? value.apiUrl : '',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async saveDaemon(info: AgentDaemonInfo): Promise<void> {
+    await this.writeJson(this.pidPath, info, 0o600);
+  }
+
+  async clearDaemon(): Promise<void> {
+    await rm(this.pidPath, { force: true });
   }
 }

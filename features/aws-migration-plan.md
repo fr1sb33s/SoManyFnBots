@@ -180,6 +180,7 @@ Goal: give cloud users the same automatic folder watcher experience as the local
 - [x] Google/Cognito OAuth authorization-code + PKCE loopback login (`http://localhost:53682/callback`) with refresh tokens stored locally (`~/.smfb/credentials.json`, mode 0600); Cognito app client callback URL added in CDK.
 - [x] CLI commands `login`, `logout`, `status`, `watch` (Node built-ins only; `runCli` requires no AWS SDK).
 - [x] Remote watcher reuses presigned S3 upload → decode API, waits for files to settle, persists per-file state in `~/.smfb/state.json`, retries failures with exponential backoff, never modifies/deletes source replays; supports `--once` for cron/Task Scheduler.
+- [x] Background mode: `start`/`stop`/`status` manage a detached watcher with PID file and `~/.smfb/agent.log`; duplicate starts refused and stale PIDs handled.
 - [x] Standalone executable build (`npm run build:agent-exe`: esbuild bundle + Node 22 SEA + postject) for Windows `.exe` and macOS/Linux binaries.
 - [ ] Deploy updated stack (loopback callback URL) and verify real Google desktop login + auto-upload from a Fortnite Demos folder.
 - [ ] Add CI packaging/signing for Windows/macOS/Linux executables and optional installer helpers (Task Scheduler/systemd/launchd).
